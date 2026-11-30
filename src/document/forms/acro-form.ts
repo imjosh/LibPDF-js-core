@@ -31,6 +31,17 @@ import { type FlattenOptions, FormFlattener } from "./form-flattener";
 import { type ExistingFont, type FormFont, parseExistingFont } from "./form-font";
 
 /**
+ * Signature flags for the interactive form's /SigFlags entry
+ * (ISO 32000-2, 12.7.3, Table 225).
+ */
+export const SignatureFlags = {
+  /** The document contains at least one signature field. */
+  SIGNATURES_EXIST: 1 << 0,
+  /** The document contains signatures that a full rewrite could invalidate. */
+  APPEND_ONLY: 1 << 1,
+} as const;
+
+/**
  * AcroForm represents a PDF's interactive form.
  */
 export class AcroForm implements AcroFormLike {
@@ -134,6 +145,24 @@ export class AcroForm implements AcroFormLike {
    */
   get isAppendOnly(): boolean {
     return (this.signatureFlags & 2) !== 0;
+  }
+
+  /**
+   * Set bits in /SigFlags, keeping every bit that is already set.
+   *
+   * @param flags Bits to set, from {@link SignatureFlags}
+   */
+  addSignatureFlags(flags: number): void {
+    const current = this.signatureFlags;
+    const updated = current | flags;
+
+    // Leave the dictionary untouched (and unmodified for incremental saves)
+    // when every bit is already set.
+    if (updated === current) {
+      return;
+    }
+
+    this.dict.set("SigFlags", PdfNumber.of(updated));
   }
 
   /**
@@ -735,13 +764,6 @@ export class AcroForm implements AcroFormLike {
     }
 
     fieldsArray.push(fieldRef);
-
-    // Set signature flags if not already set
-    const currentFlags = this.signatureFlags;
-
-    if ((currentFlags & 3) !== 3) {
-      this.dict.set("SigFlags", PdfNumber.of(3)); // SignaturesExist + AppendOnly
-    }
 
     // Clear cache since we added a field
     this.clearCache();

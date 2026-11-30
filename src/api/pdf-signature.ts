@@ -10,6 +10,7 @@
  * - Adding document timestamps for archival (B-LTA)
  */
 
+import { SignatureFlags } from "#src/document/forms/acro-form";
 import { SignatureField } from "#src/document/forms/fields";
 import { hexToBytes } from "#src/helpers/buffer.ts";
 import { formatPdfDate } from "#src/helpers/format.ts";
@@ -346,11 +347,15 @@ export class PDFSignature {
     }
 
     if (!fieldDict) {
-      // PDFForm handles registry registration, /Fields, and /SigFlags 3.
+      // PDFForm handles registry registration and /Fields.
       fieldDict = form
         .createSignatureField(fieldName ?? generateUniqueName(existingNames, namePrefix))
         .getDict();
     }
+
+    // The document now holds a signature, and a full rewrite would break it
+    // (ISO 32000-2, 12.7.3, Table 225). Bits already set are kept.
+    form.acroForm().addSignatureFlags(SignatureFlags.SIGNATURES_EXIST | SignatureFlags.APPEND_ONLY);
 
     // Set signature value
     fieldDict.set("V", valueRef);
@@ -851,8 +856,8 @@ export class PDFSignature {
 
     const timestampRef = this.pdf.context.registry.register(timestampDict);
 
-    // Create a /FT /Sig field for the timestamp and register it with the
-    // AcroForm so /SigFlags is set and the field is reachable from /Fields.
+    // Find or create a /FT /Sig field for the timestamp, reachable from the
+    // AcroForm's /Fields, and set /SigFlags.
     //
     // Reusing a pre-allocated field (via fieldName) is the recommended
     // pattern for multi-signer AdES / DocMDP flows where the author locks

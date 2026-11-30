@@ -8,7 +8,7 @@ import { PdfRef } from "#src/objects/pdf-ref";
 import { loadFixture, toAsciiString } from "#src/test-utils";
 import { describe, expect, it } from "vitest";
 
-import { AcroForm } from "./acro-form";
+import { AcroForm, SignatureFlags } from "./acro-form";
 import type {
   ButtonField,
   CheckboxField,
@@ -101,6 +101,21 @@ describe("AcroForm", () => {
       expect(form?.signatureFlags).toBe(3);
       expect(form?.hasSignatures).toBe(true);
       expect(form?.isAppendOnly).toBe(true);
+    });
+
+    it("addSignatureFlags sets bits without clearing ones already set", async () => {
+      const pdf = PDF.create();
+      const form = pdf.getOrCreateForm().acroForm();
+
+      form.getDict().set("SigFlags", PdfNumber.of(4));
+
+      form.addSignatureFlags(SignatureFlags.SIGNATURES_EXIST);
+
+      expect(form.signatureFlags).toBe(5);
+
+      form.addSignatureFlags(SignatureFlags.SIGNATURES_EXIST | SignatureFlags.APPEND_ONLY);
+
+      expect(form.signatureFlags).toBe(7);
     });
   });
 

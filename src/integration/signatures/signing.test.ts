@@ -379,6 +379,34 @@ describe("signing integration", { timeout: NETWORK_TEST_TIMEOUT }, () => {
     });
   });
 
+  describe("/SigFlags", () => {
+    it("sets SignaturesExist and AppendOnly when signing into a new field", async () => {
+      const pdf = await PDF.load(await loadFixture("basic", "rot0.pdf"));
+      const signer = await loadTestSigner();
+
+      const { bytes } = await pdf.sign({ signer });
+
+      const signed = await PDF.load(bytes);
+
+      expect(signed.getForm()?.acroForm().signatureFlags).toBe(3);
+    });
+
+    it("sets SignaturesExist and AppendOnly when signing into an existing unsigned field", async () => {
+      const pdf = await PDF.load(await loadFixture("basic", "rot0.pdf"));
+      pdf.getOrCreateForm().createSignatureField("Approval");
+
+      const prepared = await PDF.load(await pdf.save());
+      const signer = await loadTestSigner();
+
+      const { bytes } = await prepared.sign({ signer, fieldName: "Approval" });
+
+      const signed = await PDF.load(bytes);
+
+      expect(signed.getForm()?.getFieldNames()).toEqual(["Approval"]);
+      expect(signed.getForm()?.acroForm().signatureFlags).toBe(3);
+    });
+  });
+
   describe("signed PDF can be loaded", () => {
     it("signed PDF can be parsed again", async () => {
       const pdfBytes = await loadFixture("basic", "rot0.pdf");
