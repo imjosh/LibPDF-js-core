@@ -119,6 +119,18 @@ describe("serializeObject", () => {
         expect(serialize(PdfString.fromString("(test)"))).toBe("(\\(test\\))");
       });
 
+      it("escapes carriage return", () => {
+        expect(serialize(PdfString.fromString("a\rb"))).toBe("(a\\rb)");
+      });
+
+      it("escapes the carriage return in a CR LF pair and leaves the line feed", () => {
+        expect(serialize(PdfString.fromString("a\r\nb"))).toBe("(a\\r\nb)");
+      });
+
+      it("writes a line feed unescaped", () => {
+        expect(serialize(PdfString.fromString("a\nb"))).toBe("(a\nb)");
+      });
+
       it("preserves binary data", () => {
         const bytes = new Uint8Array([0x00, 0x01, 0xff]);
         const str = new PdfString(bytes, "literal");
