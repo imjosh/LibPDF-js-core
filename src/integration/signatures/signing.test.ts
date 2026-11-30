@@ -405,6 +405,22 @@ describe("signing integration", { timeout: NETWORK_TEST_TIMEOUT }, () => {
       expect(signed.getForm()?.getFieldNames()).toEqual(["Approval"]);
       expect(signed.getForm()?.acroForm().signatureFlags).toBe(3);
     });
+
+    it("sets SignaturesExist and AppendOnly when signing reuses the first empty field", async () => {
+      const pdf = await PDF.load(await loadFixture("basic", "rot0.pdf"));
+      pdf.getOrCreateForm().createSignatureField("Approval");
+
+      const prepared = await PDF.load(await pdf.save());
+      const signer = await loadTestSigner();
+
+      // No field name: signing picks the first unsigned signature field.
+      const { bytes } = await prepared.sign({ signer });
+
+      const signed = await PDF.load(bytes);
+
+      expect(signed.getForm()?.getFieldNames()).toEqual(["Approval"]);
+      expect(signed.getForm()?.acroForm().signatureFlags).toBe(3);
+    });
   });
 
   describe("signed PDF can be loaded", () => {
