@@ -2,9 +2,13 @@
  * PDF string encoding utilities.
  */
 
-import { CHAR_BACKSLASH, CHAR_PARENTHESIS_CLOSE, CHAR_PARENTHESIS_OPEN, CR } from "./chars";
-
-const CHAR_LOWER_R = 0x72; // r
+import {
+  CHAR_BACKSLASH,
+  CHAR_LOWER_R,
+  CHAR_PARENTHESIS_CLOSE,
+  CHAR_PARENTHESIS_OPEN,
+  CR,
+} from "./chars";
 
 /**
  * Escape a PDF literal string for serialization.
