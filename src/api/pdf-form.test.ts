@@ -1,8 +1,11 @@
 import type { TerminalField } from "#src/document/forms/fields";
+import type { PdfDict } from "#src/objects/pdf-dict";
+import { PdfNumber } from "#src/objects/pdf-number";
 import { loadFixture } from "#src/test-utils";
 import { describe, expect, it } from "vitest";
 
 import { PDF } from "./pdf";
+import type { PDFForm } from "./pdf-form";
 
 describe("PDFForm", () => {
   describe("loading", () => {
@@ -592,6 +595,60 @@ describe("Field Creation", () => {
       const values = field.getValue();
       expect(values).toContain("Red");
       expect(values).toContain("Blue");
+    });
+  });
+
+  describe("/SigFlags", () => {
+    /** Save, reload, and return the reloaded document's AcroForm dictionary. */
+    async function reloadedAcroFormDict(pdf: PDF): Promise<PdfDict | undefined> {
+      const reloaded = await PDF.load(await pdf.save());
+
+      return reloaded.getForm()?.acroForm().getDict();
+    }
+
+    const nonSignatureFields: [string, (form: PDFForm) => void][] = [
+      ["text", form => form.createTextField("a")],
+      ["checkbox", form => form.createCheckbox("a")],
+      ["radio", form => form.createRadioGroup("a", { options: ["x", "y"] })],
+      ["dropdown", form => form.createDropdown("a", { options: ["x", "y"] })],
+      ["list box", form => form.createListbox("a", { options: ["x", "y"] })],
+    ];
+
+    it.each(nonSignatureFields)("is not written when a %s field is created", async (_, create) => {
+      const pdf = PDF.create();
+      pdf.addPage();
+
+      create(pdf.getOrCreateForm());
+
+      const acroForm = await reloadedAcroFormDict(pdf);
+
+      expect(acroForm).toBeDefined();
+      expect(acroForm?.has("SigFlags")).toBe(false);
+    });
+
+    it("is 1 (SignaturesExist) after createSignatureField on a document without flags", async () => {
+      const pdf = PDF.create();
+      pdf.addPage();
+
+      pdf.getOrCreateForm().createSignatureField("Signature1");
+
+      const acroForm = await reloadedAcroFormDict(pdf);
+
+      expect(acroForm?.getNumber("SigFlags")?.value).toBe(1);
+    });
+
+    it("keeps a loaded document's value when a text field is created", async () => {
+      const source = PDF.create();
+      source.addPage();
+      source.getOrCreateForm().acroForm().getDict().set("SigFlags", PdfNumber.of(2));
+
+      const pdf = await PDF.load(await source.save());
+
+      pdf.getOrCreateForm().createTextField("a");
+
+      const acroForm = await reloadedAcroFormDict(pdf);
+
+      expect(acroForm?.getNumber("SigFlags")?.value).toBe(2);
     });
   });
 
