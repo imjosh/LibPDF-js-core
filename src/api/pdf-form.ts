@@ -1122,8 +1122,9 @@ export class PDFForm {
     if (font) {
       // Font name will be determined when registered
       parts.push(`/F1 ${fontSize ?? 0} Tf`);
-    } else if (fontSize !== undefined) {
-      parts.push(`/Helv ${fontSize} Tf`);
+    } else {
+      // A /DA must name a font (ISO 32000-2, 12.7.4.3). Size 0 is auto-size.
+      parts.push(`/Helv ${fontSize ?? 0} Tf`);
     }
 
     // Color

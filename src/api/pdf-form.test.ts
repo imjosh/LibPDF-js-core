@@ -1,8 +1,37 @@
 import type { TerminalField } from "#src/document/forms/fields";
+import { grayscale } from "#src/helpers/colors";
+import { PdfDict } from "#src/objects/pdf-dict";
+import { PdfName } from "#src/objects/pdf-name";
 import { loadFixture } from "#src/test-utils";
 import { describe, expect, it } from "vitest";
 
 import { PDF } from "./pdf";
+
+/**
+ * Read the `Tf` operator from a field's first widget appearance, and the
+ * /BaseFont of the font resource it names.
+ */
+function getDrawnFont(pdf: PDF, field: TerminalField): { tf: string; baseFont: string } {
+  const resolve = pdf.context.registry.resolve.bind(pdf.context.registry);
+  const appearance = field.getWidgets()[0].getNormalAppearance();
+
+  expect(appearance).not.toBeNull();
+
+  const content = new TextDecoder().decode(appearance!.getDecodedData());
+  const match = content.match(/\/(\S+) [\d.]+ Tf/);
+
+  expect(match).not.toBeNull();
+
+  const fontDict = appearance!
+    .getDict("Resources", resolve)
+    ?.getDict("Font", resolve)
+    ?.getDict(match![1], resolve);
+
+  return {
+    tf: match![0],
+    baseFont: fontDict?.getName("BaseFont")?.value ?? "",
+  };
+}
 
 describe("PDFForm", () => {
   describe("loading", () => {
@@ -595,6 +624,55 @@ describe("Field Creation", () => {
     });
   });
 
+  describe("default appearance", () => {
+    it("names /Helv at auto size when no font or size is given", async () => {
+      const pdf = PDF.create();
+      const form = pdf.getOrCreateForm();
+
+      const text = form.createTextField("text");
+      const dropdown = form.createDropdown("dropdown", { options: ["A", "B"] });
+      const listbox = form.createListbox("listbox", { options: ["A", "B"] });
+
+      expect(text.defaultAppearance).toBe("/Helv 0 Tf 0 g");
+      expect(dropdown.defaultAppearance).toBe("/Helv 0 Tf 0 g");
+      expect(listbox.defaultAppearance).toBe("/Helv 0 Tf 0 g");
+
+      const fonts = form.acroForm().getDefaultResources()?.getDict("Font");
+
+      expect(fonts?.has("Helv")).toBe(true);
+    });
+
+    it("writes the color after the font when only a color is given", async () => {
+      const pdf = PDF.create();
+      const form = pdf.getOrCreateForm();
+
+      const field = form.createTextField("text", { color: grayscale(0.5) });
+
+      expect(field.defaultAppearance).toBe("/Helv 0 Tf 0.5 g");
+    });
+
+    it("names /Helv at the given size when only a size is given", async () => {
+      const pdf = PDF.create();
+      const form = pdf.getOrCreateForm();
+
+      const field = form.createTextField("text", { fontSize: 12 });
+
+      expect(field.defaultAppearance).toBe("/Helv 12 Tf 0 g");
+    });
+
+    it("names the font placeholder when a font is given", async () => {
+      const pdf = PDF.create();
+      const form = pdf.getOrCreateForm();
+      const font = pdf.embedFont(await loadFixture("fonts", "ttf/LiberationSans-Regular.ttf"));
+
+      const autoSized = form.createTextField("auto", { font });
+      const sized = form.createTextField("sized", { font, fontSize: 10 });
+
+      expect(autoSized.defaultAppearance).toBe("/F1 0 Tf 0 g");
+      expect(sized.defaultAppearance).toBe("/F1 10 Tf 0 g");
+    });
+  });
+
   describe("getOrCreateForm", () => {
     it("creates form with proper structure for PDF without form", async () => {
       const pdf = PDF.create();
@@ -757,6 +835,42 @@ describe("drawField", () => {
     const checkbox2 = form2!.getCheckbox("agree");
     expect(checkbox2).toBeDefined();
     expect(checkbox2!.isChecked()).toBe(true);
+  });
+
+  it("draws a field with no font options in the form's /Helv at auto size", async () => {
+    const pdf = PDF.create();
+    pdf.addPage({ size: "letter" });
+    const form = pdf.getOrCreateForm();
+
+    const field = form.createTextField("name", { defaultValue: "Hello World" });
+    pdf.getPage(0)!.drawField(field, { x: 100, y: 700, width: 200, height: 24 });
+
+    expect(getDrawnFont(pdf, field)).toEqual({ tf: "/Helv 14 Tf", baseFont: "Helvetica" });
+  });
+
+  it("draws a field with no font options in a loaded form's own font when /DR has no /Helv", async () => {
+    const source = PDF.create();
+    source.addPage({ size: "letter" });
+
+    const timesRoman = PdfDict.of({
+      Type: PdfName.of("Font"),
+      Subtype: PdfName.of("Type1"),
+      BaseFont: PdfName.of("Times-Roman"),
+    });
+
+    source
+      .getOrCreateForm()
+      .acroForm()
+      .getDict()
+      .set("DR", PdfDict.of({ Font: PdfDict.of({ TiRo: timesRoman }) }));
+
+    const pdf = await PDF.load(await source.save());
+    const form = pdf.getForm()!;
+
+    const field = form.createTextField("name", { defaultValue: "Hello World" });
+    pdf.getPage(0)!.drawField(field, { x: 100, y: 700, width: 200, height: 24 });
+
+    expect(getDrawnFont(pdf, field)).toEqual({ tf: "/TiRo 14 Tf", baseFont: "Times-Roman" });
   });
 });
 
