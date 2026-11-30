@@ -282,6 +282,16 @@ describe("ContentStreamSerializer", () => {
       expect(decode(bytes)).toBe("(a\\rb) Tj");
     });
 
+    it("writes a line feed unescaped in literal strings", () => {
+      const op: ParsedOperation = {
+        operator: "Tj",
+        operands: [{ type: "string", value: encode("a\nb"), hex: false }],
+      };
+      const bytes = ContentStreamSerializer.serializeOperation(op);
+
+      expect(decode(bytes)).toBe("(a\nb) Tj");
+    });
+
     it("keeps a carriage return through parse, serialize and parse", () => {
       const { operations } = new ContentStreamParser(encode("(a\\rb) Tj")).parse();
       const reparsed = new ContentStreamParser(
