@@ -8,6 +8,7 @@
 
 import { PDF } from "#src/api/pdf";
 import { HttpTimestampAuthority } from "#src/signatures/timestamp";
+import type { TimestampAuthority } from "#src/signatures/types";
 import { loadFixture, saveTestOutput } from "#src/test-utils";
 import { describe, expect, it } from "vitest";
 
@@ -178,6 +179,43 @@ describe("timestamping integration", { timeout: NETWORK_TEST_TIMEOUT }, () => {
           fieldName: "NotASig",
         }),
       ).rejects.toThrow(/not a signature field/);
+    });
+  });
+
+  describe("/SigFlags", () => {
+    // The flags do not depend on the token, so a stub authority keeps these
+    // tests off the network.
+    const stubTsa: TimestampAuthority = {
+      async timestamp(): Promise<Uint8Array> {
+        return new Uint8Array(64).fill(0xab);
+      },
+    };
+
+    it("sets SignaturesExist and AppendOnly when timestamping into a new field", async () => {
+      const pdf = await PDF.load(await loadFixture("basic", "rot0.pdf"));
+
+      const { bytes } = await pdf.addTimestamp({ timestampAuthority: stubTsa });
+
+      const timestamped = await PDF.load(bytes);
+
+      expect(timestamped.getForm()?.acroForm().signatureFlags).toBe(3);
+    });
+
+    it("sets SignaturesExist and AppendOnly when timestamping into a pre-allocated field", async () => {
+      const pdf = await PDF.load(await loadFixture("basic", "rot0.pdf"));
+      pdf.getOrCreateForm().createSignatureField("ArchivalTimestamp");
+
+      const prepared = await PDF.load(await pdf.save());
+
+      const { bytes } = await prepared.addTimestamp({
+        timestampAuthority: stubTsa,
+        fieldName: "ArchivalTimestamp",
+      });
+
+      const timestamped = await PDF.load(bytes);
+
+      expect(timestamped.getForm()?.getFieldNames()).toEqual(["ArchivalTimestamp"]);
+      expect(timestamped.getForm()?.acroForm().signatureFlags).toBe(3);
     });
   });
 

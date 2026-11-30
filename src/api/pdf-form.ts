@@ -38,7 +38,7 @@
  * ```
  */
 
-import { AcroForm } from "#src/document/forms/acro-form";
+import { AcroForm, SignatureFlags } from "#src/document/forms/acro-form";
 import {
   ButtonField,
   CheckboxField,
@@ -486,6 +486,7 @@ export class PDFForm {
     // Register the field and add to AcroForm
     const fieldRef = this._ctx.registry.register(fieldDict);
     this._acroForm.addField(fieldRef);
+    this._acroForm.addSignatureFlags(SignatureFlags.SIGNATURES_EXIST);
 
     // Create the SignatureField instance
     // oxlint-disable-next-line typescript/no-unsafe-type-assertion
