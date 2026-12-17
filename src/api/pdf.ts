@@ -2705,10 +2705,11 @@ export class PDF {
       BaseFont: PdfName.of("ZapfDingbats"),
     });
 
-    // Create Font dictionary with standard fonts
+    // Create Font dictionary with standard fonts, as indirect objects that
+    // field appearances share
     const fontsDict = PdfDict.of({
-      Helv: helveticaDict,
-      ZaDb: zapfDingbatsDict,
+      Helv: this.ctx.registry.register(helveticaDict),
+      ZaDb: this.ctx.registry.register(zapfDingbatsDict),
     });
 
     // Create Default Resources dictionary
