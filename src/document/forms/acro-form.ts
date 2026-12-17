@@ -12,6 +12,7 @@ import { PdfArray } from "#src/objects/pdf-array";
 import { PdfDict } from "#src/objects/pdf-dict";
 import { PdfNumber } from "#src/objects/pdf-number";
 import { PdfRef } from "#src/objects/pdf-ref";
+import { PdfStream } from "#src/objects/pdf-stream";
 
 import type { ObjectRegistry } from "../object-registry";
 import { AppearanceGenerator, extractAppearanceStyle } from "./appearance-generator";
@@ -28,7 +29,12 @@ import {
   TextField,
 } from "./fields";
 import { type FlattenOptions, FormFlattener } from "./form-flattener";
-import { type ExistingFont, type FormFont, parseExistingFont } from "./form-font";
+import {
+  type ExistingFont,
+  type FormFont,
+  mapToStandardFont,
+  parseExistingFont,
+} from "./form-font";
 
 /**
  * AcroForm represents a PDF's interactive form.
@@ -290,6 +296,45 @@ export class AcroForm implements AcroFormLike {
     this.ensureExistingFontsLoaded();
 
     return this.existingFontsCache ? [...this.existingFontsCache.values()] : [];
+  }
+
+  /**
+   * Get the reference of a /DR font when it is the standard Type 1 font its
+   * resource name stands for (/Helv for Helvetica, /ZaDb for ZapfDingbats),
+   * with a built-in or named encoding. An encoding dictionary can give codes
+   * other glyphs through /Differences, so such a font is not shared.
+   *
+   * Appearances that draw with a standard font share this reference instead
+   * of writing their own font dictionary.
+   *
+   * @param name Resource name in /DR /Font, e.g. "/Helv"
+   * @returns The reference, or null when the entry is missing, direct, or another font
+   */
+  getStandardFontRef(name: string): PdfRef | null {
+    const cleanName = name.startsWith("/") ? name.slice(1) : name;
+    const baseFont = mapToStandardFont(cleanName);
+    const resolve = this.registry.resolve.bind(this.registry);
+    const ref = this.getDefaultResources()?.getDict("Font", resolve)?.get(cleanName);
+
+    if (!baseFont || !(ref instanceof PdfRef)) {
+      return null;
+    }
+
+    const font = resolve(ref);
+    const type = font instanceof PdfDict ? font.getName("Type", resolve)?.value : undefined;
+
+    if (
+      !(font instanceof PdfDict) ||
+      font instanceof PdfStream ||
+      (type !== undefined && type !== "Font") ||
+      font.getName("Subtype", resolve)?.value !== "Type1" ||
+      font.getName("BaseFont", resolve)?.value !== baseFont ||
+      font.get("Encoding", resolve) instanceof PdfDict
+    ) {
+      return null;
+    }
+
+    return ref;
   }
 
   /**

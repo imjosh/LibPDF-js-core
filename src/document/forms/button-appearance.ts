@@ -24,13 +24,13 @@ import {
   stroke,
 } from "#src/helpers/operators";
 import { PdfDict } from "#src/objects/pdf-dict";
+import type { PdfRef } from "#src/objects/pdf-ref";
 import type { PdfStream } from "#src/objects/pdf-stream";
 import { PdfString } from "#src/objects/pdf-string";
 
 import {
   type AppearanceContext,
   buildFontResources,
-  buildZapfDingbatsResources,
   calculateAutoFontSize,
   drawCircle,
   encodeTextForFont,
@@ -42,7 +42,7 @@ import {
   resolveAppearanceFont,
 } from "./appearance-utils";
 import type { ButtonField, CheckboxField, RadioField } from "./fields";
-import type { FormFont } from "./form-font";
+import { ExistingFont, type FormFont } from "./form-font";
 import type { WidgetAnnotation } from "./widget-annotation";
 
 /**
@@ -50,6 +50,33 @@ import type { WidgetAnnotation } from "./widget-annotation";
  */
 const ZAPF_CHECKMARK = "\x34"; // "4" = checkmark in ZapfDingbats
 const ZAPF_CIRCLE = "\x6C"; // "l" = filled circle in ZapfDingbats
+
+/**
+ * Build the resources for a checkbox or radio mark.
+ *
+ * Shares the form's /ZaDb object when it draws the marks with ZapfDingbats'
+ * own glyphs, and otherwise writes a direct ZapfDingbats dictionary.
+ */
+function buildMarkResources(ctx: ButtonAppearanceContext): PdfDict {
+  return buildFontResources(new ExistingFont("ZaDb", getMarkFontRef(ctx)), "/ZaDb");
+}
+
+/**
+ * Get the form's /ZaDb reference when it keeps ZapfDingbats' built-in
+ * encoding, which draws the check and the circle at the mark codes. A named
+ * encoding gives those codes the glyphs "four" and "l", which ZapfDingbats
+ * does not have.
+ */
+function getMarkFontRef(ctx: ButtonAppearanceContext): PdfRef | null {
+  const ref = ctx.acroForm.getStandardFontRef("/ZaDb");
+  const font = ref ? ctx.registry.resolve(ref) : null;
+
+  if (!(font instanceof PdfDict) || font.has("Encoding")) {
+    return null;
+  }
+
+  return ref;
+}
 
 /**
  * Context for button appearance generation.
@@ -60,7 +87,7 @@ export type ButtonAppearanceContext = AppearanceContext;
  * Generate appearance streams for a checkbox.
  */
 export function generateCheckboxAppearance(
-  _ctx: ButtonAppearanceContext,
+  ctx: ButtonAppearanceContext,
   _field: CheckboxField,
   widget: WidgetAnnotation,
   _onValue: string,
@@ -100,7 +127,7 @@ export function generateCheckboxAppearance(
 
   const offContent = ContentStreamBuilder.from([...bgBorderOps]);
 
-  const resources = buildZapfDingbatsResources();
+  const resources = buildMarkResources(ctx);
 
   return {
     on: onContent.toFormXObject([0, 0, width, height], resources),
@@ -112,7 +139,7 @@ export function generateCheckboxAppearance(
  * Generate appearance streams for a radio button.
  */
 export function generateRadioAppearance(
-  _ctx: ButtonAppearanceContext,
+  ctx: ButtonAppearanceContext,
   _field: RadioField,
   widget: WidgetAnnotation,
   _value: string,
@@ -163,7 +190,7 @@ export function generateRadioAppearance(
     popGraphicsState(),
   ]);
 
-  const resources = buildZapfDingbatsResources();
+  const resources = buildMarkResources(ctx);
 
   return {
     selected: selectedContent.toFormXObject([0, 0, width, height], resources),
