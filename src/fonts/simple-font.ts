@@ -27,6 +27,7 @@ import { PdfNumber } from "#src/objects/pdf-number.ts";
 import { parseEmbeddedProgram } from "./embedded-parser";
 import { DifferencesEncoding } from "./encodings/differences";
 import type { FontEncoding } from "./encodings/encoding";
+import { glyphToUnicode } from "./encodings/glyph-list";
 import { MacRomanEncoding } from "./encodings/mac-roman";
 import { StandardEncoding } from "./encodings/standard";
 import { SymbolEncoding } from "./encodings/symbol";
@@ -36,6 +37,8 @@ import { FontDescriptor } from "./font-descriptor";
 import type { FontProgram } from "./font-program/index.ts";
 import { PdfFont } from "./pdf-font";
 import {
+  FONT_GLYPH_WIDTHS,
+  getBaseFontName,
   getStandard14DefaultWidth,
   getStandard14GlyphWidth,
   isStandard14Font,
@@ -49,6 +52,38 @@ const isSimpleFontSubtype = (subtype: unknown): subtype is SimpleFontSubtype => 
     subtype === "TrueType" || subtype === "Type1" || subtype === "Type3" || subtype === "MMType1"
   );
 };
+
+// In Symbol, mu decodes to Greek mu instead of the micro sign, and the
+// serif marks decode to the same values as their sans-serif counterparts.
+const SYMBOL_GLYPH_NAMES = new Map<number, string>([
+  [109, "mu"],
+  [210, "registerserif"],
+  [211, "copyrightserif"],
+  [212, "trademarkserif"],
+]);
+
+const glyphNamesByFont = new Map<string, Map<number, string>>();
+
+function standard14GlyphNames(fontName: string): Map<number, string> {
+  const baseName = getBaseFontName(fontName);
+  let names = glyphNamesByFont.get(baseName);
+
+  if (!names) {
+    names = new Map();
+
+    for (const name of Object.keys(FONT_GLYPH_WIDTHS[baseName])) {
+      const unicode = glyphToUnicode(name);
+
+      if (unicode !== undefined) {
+        names.set(unicode, name);
+      }
+    }
+
+    glyphNamesByFont.set(baseName, names);
+  }
+
+  return names;
+}
 
 /**
  * SimpleFont handles single-byte encoded fonts (TrueType, Type1, Type3).
@@ -150,7 +185,7 @@ export class SimpleFont extends PdfFont {
       if (glyphName) {
         const width = getStandard14GlyphWidth(this.baseFontName, glyphName);
 
-        if (width !== undefined) {
+        if (typeof width === "number") {
           return width;
         }
       }
@@ -183,15 +218,29 @@ export class SimpleFont extends PdfFont {
    * Get the glyph name for a character code.
    */
   private getGlyphName(code: number): string | undefined {
-    // Get Unicode from encoding
+    const differences = this.encoding instanceof DifferencesEncoding ? this.encoding : undefined;
+    const name = differences?.glyphNames.get(code);
+
+    if (name !== undefined) {
+      return name;
+    }
+
     const unicode = this.encoding.getUnicode(code);
 
     if (unicode === undefined) {
       return undefined;
     }
 
-    // Map common Unicode to glyph names
-    return unicodeToGlyphName(unicode);
+    // Preserve the existing WinAnsi fallback when the dictionary omits /BaseEncoding.
+    if (differences?.hasImplicitBase) {
+      return unicodeToGlyphName(unicode);
+    }
+
+    if (this.encoding instanceof SymbolEncoding && SYMBOL_GLYPH_NAMES.has(code)) {
+      return SYMBOL_GLYPH_NAMES.get(code);
+    }
+
+    return standard14GlyphNames(this.baseFontName).get(unicode);
   }
 
   /**
@@ -390,7 +439,7 @@ function parseEncodingDict(dict: PdfDict, resolver?: RefResolver): FontEncoding 
 
   const differences = DifferencesEncoding.parseDifferencesArray(items);
 
-  return new DifferencesEncoding(baseEncoding, differences);
+  return new DifferencesEncoding(baseEncoding, differences, !baseEncodingName);
 }
 
 /** Map of encoding names to their implementations. */

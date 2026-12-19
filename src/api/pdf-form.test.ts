@@ -1,4 +1,5 @@
 import type { TerminalField } from "#src/document/forms/fields";
+import { acrobatDifferences, type1Font } from "#src/fonts/test-helpers";
 import { loadFixture } from "#src/test-utils";
 import { describe, expect, it } from "vitest";
 
@@ -622,6 +623,62 @@ describe("Field Creation", () => {
 });
 
 describe("drawField", () => {
+  describe.each(["Łukasz", "Lukasz"])("Helvetica layout for %s", name => {
+    function appearance(
+      alignment: "center" | "right" | "left",
+      fontSize: number,
+      width: number,
+      height: number,
+      multiline = false,
+    ) {
+      const pdf = PDF.create();
+      const page = pdf.addPage({ size: "letter" });
+      const form = pdf.getOrCreateForm();
+      const acroForm = form.acroForm();
+      const fonts = acroForm.getDefaultResources()!.getDict("Font")!;
+
+      fonts.set("Helv", pdf.register(type1Font("Helvetica", acrobatDifferences)));
+      acroForm.clearCache();
+
+      const field = form.createTextField("name", {
+        defaultValue: multiline ? `${name} A` : name,
+        alignment,
+        fontSize,
+        multiline,
+      });
+
+      page.drawField(field, { x: 100, y: 700, width, height });
+
+      const stream = field.getWidgets()[0].getNormalAppearance()!;
+
+      return new TextDecoder().decode(stream.getDecodedData());
+    }
+
+    it("centers text using glyph advances", () => {
+      const text = appearance("center", 12, 100, 28);
+
+      expect(Number(text.match(/([\d.]+) [\d.]+ Td/)?.[1])).toBeCloseTo(30.992, 3);
+    });
+
+    it("right-aligns text using glyph advances", () => {
+      const text = appearance("right", 12, 100, 28);
+
+      expect(Number(text.match(/([\d.]+) [\d.]+ Td/)?.[1])).toBeCloseTo(59.984, 3);
+    });
+
+    it("automatically sizes text to fit the field", () => {
+      const text = appearance("center", 0, 48, 28);
+
+      expect(Number(text.match(/([\d.]+) Tf/)?.[1])).toBe(13.8);
+    });
+
+    it("wraps the last word onto a second line", () => {
+      const text = appearance("left", 12, 52, 60, true);
+
+      expect(text.match(/\bTj\b/g)).toHaveLength(2);
+    });
+  });
+
   it("places a text field on a page", async () => {
     const pdf = PDF.create();
     pdf.addPage({ size: "letter" });
