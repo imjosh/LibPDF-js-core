@@ -116,12 +116,12 @@ export class AppearanceGenerator {
    * Generate appearance streams for a checkbox.
    */
   generateCheckboxAppearance(
-    field: CheckboxField,
+    _field: CheckboxField,
     widget: WidgetAnnotation,
-    onValue: string,
+    _onValue: string,
+    symbol: (typeof ButtonAppearance.buttonSymbols.checkbox)[number] = "check",
   ): { on: PdfStream; off: PdfStream } {
-    const ctx = this.getContext();
-    return ButtonAppearance.generateCheckboxAppearance(ctx, field, widget, onValue);
+    return ButtonAppearance.generateToggleAppearance(widget, symbol);
   }
 
   // ─────────────────────────────────────────────────────────────────────────────
@@ -132,13 +132,14 @@ export class AppearanceGenerator {
    * Generate appearance streams for a radio button.
    */
   generateRadioAppearance(
-    field: RadioField,
+    _field: RadioField,
     widget: WidgetAnnotation,
-    value: string,
+    _value: string,
+    symbol: (typeof ButtonAppearance.buttonSymbols.radio)[number] = "circle",
   ): { selected: PdfStream; off: PdfStream } {
-    const ctx = this.getContext();
+    const { on, off } = ButtonAppearance.generateToggleAppearance(widget, symbol);
 
-    return ButtonAppearance.generateRadioAppearance(ctx, field, widget, value);
+    return { selected: on, off };
   }
 
   // ─────────────────────────────────────────────────────────────────────────────

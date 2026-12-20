@@ -404,22 +404,21 @@ Create a new checkbox field.
 
 **Returns**: `CheckboxField`
 
-**CheckboxSymbol**: `"check"` | `"cross"` | `"square"`
+Choose `"check"`, `"cross"` or `"square"` for the checked mark. Other values now throw a `TypeError` before LibPDF adds the field. Omit `symbol` or pass `undefined` for a check without a caption.
 
 ```typescript
-const agree = form.createCheckbox("agree", {
-  onValue: "Yes",
-  symbol: "check",
-  defaultChecked: true,
+import { grayscale } from "@libpdf/core";
+
+const box = form.createCheckbox("copy", {
+  symbol: "cross",
+  borderColor: grayscale(0),
 });
 
-page.drawField(agree, {
-  x: 100,
-  y: 650,
-  width: 18,
-  height: 18,
-});
+page.drawField(box, { x: 10, y: 50, width: 9, height: 9 });
+page.drawText("Send me a copy", { x: 24, y: 50, size: 10 });
 ```
+
+Use a light background for contrast. LibPDF draws a cross with two black strokes, even on a dark background. On small widgets a thick border can overlap the cross. If rounding collapses the rectangle, stroke or diagonals, LibPDF leaves the mark out and keeps the background and border.
 
 ---
 
@@ -444,38 +443,26 @@ Create a new radio button group.
 
 - `Error` - If field name already exists
 - `Error` - If options array is empty
+- `TypeError` - If the symbol is outside the supported choices
 
-**RadioSymbol**: `"circle"` | `"check"`
+Choose `"circle"`, `"check"` or `"cross"`. Only `"circle"` draws a ring when the option is off. A radio group with `"check"` now shows a check when selected and loses the old ring when unselected. Give checks and crosses a border so you can see where to click.
 
 ```typescript
-const payment = form.createRadioGroup("payment", {
-  options: ["Credit Card", "PayPal", "Bank Transfer"],
-  defaultValue: "Credit Card",
+import { grayscale } from "@libpdf/core";
+
+const group = form.createRadioGroup("contact", {
+  options: ["email", "phone"],
+  symbol: "check",
+  borderColor: grayscale(0),
 });
 
-// Each option needs its own widget
-page.drawField(payment, {
-  x: 100,
-  y: 550,
-  width: 16,
-  height: 16,
-  option: "Credit Card",
-});
-page.drawField(payment, {
-  x: 100,
-  y: 520,
-  width: 16,
-  height: 16,
-  option: "PayPal",
-});
-page.drawField(payment, {
-  x: 100,
-  y: 490,
-  width: 16,
-  height: 16,
-  option: "Bank Transfer",
-});
+page.drawField(group, { x: 10, y: 20, width: 12, height: 12, option: "email" });
+page.drawText("Email", { x: 26, y: 22, size: 10 });
+page.drawField(group, { x: 80, y: 20, width: 12, height: 12, option: "phone" });
+page.drawText("Phone", { x: 96, y: 22, size: 10 });
 ```
+
+For both field types, [drawField](/docs/api/pdf-page#drawfieldfield-options) adds a normal caption when you specify a symbol. Even an explicit default changes the saved bytes. Omit `symbol` or pass `undefined` to keep the default drawing without a caption.
 
 ---
 

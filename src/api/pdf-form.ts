@@ -39,6 +39,7 @@
  */
 
 import { AcroForm } from "#src/document/forms/acro-form";
+import { buttonSymbols } from "#src/document/forms/button-appearance";
 import {
   ButtonField,
   CheckboxField,
@@ -134,8 +135,8 @@ export interface FormProperties {
 /**
  * Checkbox/radio symbol types.
  */
-export type CheckboxSymbol = "check" | "cross" | "square";
-export type RadioSymbol = "circle" | "check";
+export type CheckboxSymbol = (typeof buttonSymbols.checkbox)[number];
+export type RadioSymbol = (typeof buttonSymbols.radio)[number];
 
 /**
  * Common options for all field types.
@@ -181,7 +182,7 @@ export interface TextFieldOptions extends FieldOptions {
 export interface CheckboxOptions extends FieldOptions {
   /** Value when checked (default: "Yes") */
   onValue?: string;
-  /** Symbol to display when checked (default: "check") */
+  /** Checked mark. Omit for a check without a widget caption. */
   symbol?: CheckboxSymbol;
   /** Whether checked by default */
   defaultChecked?: boolean;
@@ -193,7 +194,7 @@ export interface CheckboxOptions extends FieldOptions {
 export interface RadioGroupOptions extends FieldOptions {
   /** Available option values (required) */
   options: string[];
-  /** Symbol to display when selected (default: "circle") */
+  /** Selected mark. Omit for a circle without a widget caption. Only circles have an off ring. */
   symbol?: RadioSymbol;
   /** Default selected value */
   defaultValue?: string;
@@ -624,6 +625,7 @@ export class PDFForm {
    * @param name - Field name (must be unique)
    * @param options - Checkbox options
    * @returns The created checkbox field
+   * @throws {TypeError} If the symbol isn't check, cross or square
    * @throws {Error} If a field with the same name already exists
    *
    * @example
@@ -656,13 +658,7 @@ export class PDFForm {
       fieldDict.set("DV", PdfName.of(onValue));
     }
 
-    // Store symbol preference as metadata on field
-    if (options.symbol) {
-      // Store in custom key for appearance generation
-      fieldDict.set("_Symbol", PdfName.of(options.symbol));
-    }
-
-    // Store styling metadata
+    this.storeButtonSymbol(fieldDict, "checkbox", options.symbol);
     this.storeFieldStyling(fieldDict, options);
 
     // Register and add to form
@@ -695,6 +691,7 @@ export class PDFForm {
    * @param name - Field name (must be unique)
    * @param options - Radio group options (options array is required)
    * @returns The created radio field
+   * @throws {TypeError} If the symbol isn't circle, check or cross
    * @throws {Error} If a field with the same name already exists
    * @throws {Error} If options array is empty or missing
    *
@@ -741,12 +738,7 @@ export class PDFForm {
     // Store options for validation in drawField
     fieldDict.set("Opt", PdfArray.of(...options.options.map(o => PdfString.fromString(o))));
 
-    // Store symbol preference
-    if (options.symbol) {
-      fieldDict.set("_Symbol", PdfName.of(options.symbol));
-    }
-
-    // Store styling metadata
+    this.storeButtonSymbol(fieldDict, "radio", options.symbol);
     this.storeFieldStyling(fieldDict, options);
 
     // Register and add to form
@@ -1149,6 +1141,20 @@ export class PDFForm {
    */
   private registerFontInFormResources(font: EmbeddedFont): void {
     this._acroForm.addFontToResources(font.ref);
+  }
+
+  private storeButtonSymbol(fieldDict: PdfDict, type: "checkbox" | "radio", symbol?: string): void {
+    if (symbol === undefined) {
+      return;
+    }
+
+    const choices: readonly string[] = buttonSymbols[type];
+
+    if (!choices.includes(symbol)) {
+      throw new TypeError(`Invalid ${type} symbol. Expected one of ${choices.join(", ")}`);
+    }
+
+    fieldDict.set("_Symbol", PdfName.of(symbol));
   }
 
   /**
