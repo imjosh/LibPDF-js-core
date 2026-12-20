@@ -2336,7 +2336,9 @@ export class PDFPage {
     let annots = this.dict.getArray("Annots");
 
     if (!annots) {
-      annots = new PdfArray([]);
+      // An indirect array may be shared by other pages. Copy its entries before appending.
+      const existing = this.dict.getArray("Annots", ref => this.ctx.resolve(ref));
+      annots = new PdfArray(existing?.toArray());
       this.dict.set("Annots", annots);
     }
 
