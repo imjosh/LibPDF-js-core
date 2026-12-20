@@ -825,24 +825,39 @@ describe("drawField", () => {
       expect(states()).toEqual(["Off", "Alpha"]);
     });
 
-    it("keeps the Yes fallback for an imported widget without appearances", async () => {
-      const pdf = PDF.create();
-      const page = pdf.addPage();
-      const field = pdf
-        .getOrCreateForm()
-        .createCheckbox("c", { onValue: "On", defaultChecked: true });
+    it.each([false, true])(
+      "keeps the Yes fallback for an imported widget without appearances (merged: %s)",
+      async merged => {
+        const pdf = PDF.create();
+        const page = pdf.addPage();
+        const field = pdf
+          .getOrCreateForm()
+          .createCheckbox("c", { onValue: "On", defaultChecked: true });
 
-      page.drawField(field, firstBox);
-      field.getWidgets()[0].dict.delete("AP");
+        page.drawField(field, firstBox);
+        const widget = field.getWidgets()[0].dict;
 
-      const loaded = await PDF.load(await pdf.save());
-      const box = loaded.getForm()!.getCheckbox("c")!;
+        if (merged) {
+          const dict = field.acroField();
+          dict.delete("Kids");
+          dict.set("Type", widget.getName("Type")!);
+          dict.set("Subtype", widget.getName("Subtype")!);
+          dict.set("Rect", widget.getArray("Rect")!);
+          dict.set("AS", widget.getName("AS")!);
+          page.dict.getArray("Annots")!.set(0, field.getRef()!);
+        } else {
+          widget.delete("AP");
+        }
 
-      expect(box.getValue()).toBe("On");
-      expect(box.getWidgets()).toHaveLength(1);
-      expect(box.getOnValues()).toEqual([]);
-      expect(box.getOnValue()).toBe("Yes");
-    });
+        const loaded = await PDF.load(await pdf.save());
+        const box = loaded.getForm()!.getCheckbox("c")!;
+
+        expect(box.getValue()).toBe("On");
+        expect(box.getWidgets()).toHaveLength(1);
+        expect(box.getOnValues()).toEqual([]);
+        expect(box.getOnValue()).toBe("Yes");
+      },
+    );
 
     describe.each(["reloadFields", "save and reopen"])("after %s", method => {
       async function reload(pdf: PDF) {

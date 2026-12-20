@@ -70,6 +70,7 @@ export class CheckboxField extends TerminalField {
 
   private getUndrawnValue(): string | undefined {
     // Capture /V before uncheck() can replace it. A drawn field gets its name from its widgets.
+    // Treat malformed or unresolved children as possibly drawn too.
     if (this.dict.has("Rect")) {
       return undefined;
     }
