@@ -55,6 +55,7 @@ import {
 import type { FlattenOptions } from "#src/document/forms/form-flattener";
 import type { EmbeddedFont } from "#src/fonts/embedded-font";
 import { type Color, colorToArray } from "#src/helpers/colors";
+import { encodeUtf16BE } from "#src/helpers/encoding";
 import type { Degrees } from "#src/helpers/rotations";
 import { PdfArray } from "#src/objects/pdf-array";
 import { PdfDict } from "#src/objects/pdf-dict";
@@ -141,6 +142,8 @@ export type RadioSymbol = "circle" | "check";
  * Common options for all field types.
  */
 export interface FieldOptions {
+  /** Description shared by all widgets of this field (/TU). Empty strings are omitted. */
+  alternateName?: string;
   /** Background color */
   backgroundColor?: Color;
   /** Border color */
@@ -1152,9 +1155,14 @@ export class PDFForm {
   }
 
   /**
-   * Store field styling metadata for appearance generation.
+   * Store the field description and the styling used to generate widget appearances.
    */
   private storeFieldStyling(fieldDict: PdfDict, options: FieldOptions): void {
+    if (options.alternateName) {
+      // A UTF-16BE hex string preserves carriage returns and avoids ambiguous BOM prefixes.
+      fieldDict.set("TU", PdfString.fromBytes(encodeUtf16BE(options.alternateName)));
+    }
+
     if (options.backgroundColor) {
       const bg = colorToArray(options.backgroundColor);
       fieldDict.set("_BG", PdfArray.of(...bg.map(v => PdfNumber.of(v))));

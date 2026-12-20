@@ -344,6 +344,37 @@ form.resetAll();
 
 ## Field Creation
 
+### Describe a field
+
+Use `alternateName` to describe a field for people who use assistive technology. All six field creation methods accept this option. For a radio group, describe the question once. All the buttons share that description.
+
+| Param                     | Type     | Default | Description               |
+| ------------------------- | -------- | ------- | ------------------------- |
+| `[options.alternateName]` | `string` | absent  | Field description (`/TU`) |
+
+The PDF viewer decides whether to show the description as a tooltip. Draw a label on the page so it stays visible in print, and give the field a border so readers can see where to type.
+
+```typescript
+import { PDF, grayscale } from "@libpdf/core";
+
+const pdf = PDF.create();
+const page = pdf.addPage({ size: "letter" });
+const form = pdf.getOrCreateForm();
+const name = form.createTextField("applicantName", {
+  alternateName: "Applicant's full name",
+  fontSize: 10,
+  borderColor: grayscale(0),
+});
+page.drawText("Full name", { x: 72, y: 723, size: 10 });
+page.drawField(name, { x: 72, y: 700, width: 240, height: 18 });
+```
+
+Use `form.getField("applicantName")` and `form.fill({ applicantName: "Alex Smith" })`. Both methods use the field name you passed as the first argument. The alternate name only describes the field.
+
+Omit `alternateName` or pass `undefined` or `""` to leave the description unset. LibPDF preserves all other strings, including whitespace.
+
+---
+
 ### createTextField(name, options?)
 
 Create a new text field.
@@ -732,9 +763,12 @@ interface ChoiceOption {
 
 ### FormField
 
+Read `field.alternateName` to get the field description (`/TU`). It returns `null` when the field has no description.
+
 ```typescript
 interface FormField {
   name: string;
+  readonly alternateName: string | null;
   type: FieldType;
   isReadOnly(): boolean;
   isRequired(): boolean;
