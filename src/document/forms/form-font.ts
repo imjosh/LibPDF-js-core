@@ -194,6 +194,7 @@ export class ExistingFont {
 
   /**
    * Encode one Tj operand only if every glyph agrees with the layout metrics.
+   * @internal
    */
   tryEncodeWinAnsiAppearance(text: string): Uint8Array | null {
     const font = this.simpleFont;
