@@ -239,9 +239,7 @@ export interface ListboxOptions extends FieldOptions {
  * Options for creating a signature field.
  */
 export interface SignatureFieldOptions extends FieldOptions {
-  // Signature fields typically don't have styling options since
-  // they are usually invisible or show signature appearance after signing.
-  // Extend FieldOptions for consistency with border/background.
+  // The shared styling options apply to the unsigned widget.
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -453,9 +451,8 @@ export class PDFForm {
   /**
    * Create a new signature field.
    *
-   * Creates an empty (unsigned) signature field that can later be signed.
-   * The field is created with an empty /Kids array. Widget properties
-   * (page, rect, etc.) are set by PDFSignature during signing.
+   * Creates an unsigned field without a widget. Call `page.drawField()` once
+   * to place it. Signing this field with `pdf.sign()` removes the visible box.
    *
    * @param name - Field name (must be unique)
    * @param options - Signature field options
@@ -464,23 +461,20 @@ export class PDFForm {
    *
    * @example
    * ```typescript
-   * const form = await pdf.getForm();
-   * const sigField = form.createSignatureField("Signature1");
-   * // Later: sign the field via PDFSignature
+   * const form = pdf.getOrCreateForm();
+   * const approval = form.createSignatureField("approval", { borderColor: grayscale(0) });
+   * page.drawField(approval, { x: 10, y: 20, width: 120, height: 32 });
    * ```
    */
   createSignatureField(name: string, options: SignatureFieldOptions = {}): SignatureField {
     this.validateUniqueName(name);
 
-    // Create field dictionary with /Kids array (like other field types)
-    // Widget properties are added by PDFSignature during signing
     const fieldDict = PdfDict.of({
       FT: PdfName.of("Sig"),
       T: PdfString.fromString(name),
       Kids: new PdfArray([]),
     });
 
-    // Store styling metadata (even though sig fields are usually invisible)
     this.storeFieldStyling(fieldDict, options);
 
     // Register the field and add to AcroForm

@@ -1,9 +1,14 @@
 import type { TerminalField } from "#src/document/forms/fields";
 import { grayscale } from "#src/helpers/colors";
+import { parseRect } from "#src/helpers/rect";
+import { degrees } from "#src/helpers/rotations";
+import { PdfArray } from "#src/objects/pdf-array";
 import { PdfDict } from "#src/objects/pdf-dict";
 import { PdfName } from "#src/objects/pdf-name";
 import { PdfNumber } from "#src/objects/pdf-number";
+import { PdfRef } from "#src/objects/pdf-ref";
 import { loadFixture } from "#src/test-utils";
+import { serializeObject } from "#src/writer/serializer";
 import { describe, expect, it } from "vitest";
 
 import { PDF } from "./pdf";
@@ -756,6 +761,230 @@ describe("Field Creation", () => {
 });
 
 describe("drawField", () => {
+  describe("unsigned signatures", () => {
+    const box = { x: 10, y: 20, width: 120, height: 32 };
+    const outline = { borderColor: grayscale(0), borderWidth: 1 };
+    const stroke = "q\n0 G\n1 w\n0.5 0.5 119 31 re\nS\nQ\n";
+
+    it("links one printable widget to the field and the second page", async () => {
+      const pdf = PDF.create();
+      pdf.addPage();
+      const page = pdf.addPage();
+      const field = pdf.getOrCreateForm().createSignatureField("approval", outline);
+
+      expect(field.getWidgets()).toHaveLength(0);
+      page.drawField(field, box);
+
+      function check(doc: PDF) {
+        const [first, second] = doc.getPages();
+        const approval = doc.getForm()!.getSignatureField("approval")!;
+        expect(approval.isSigned()).toBe(false);
+        expect(approval.getDict().has("V")).toBe(false);
+        expect(approval.getWidgets()).toHaveLength(1);
+
+        const [widget] = approval.getWidgets();
+        expect(widget.ref).toBeInstanceOf(PdfRef);
+        expect(approval.getDict().getArray("Kids")?.toArray()).toEqual([widget.ref]);
+        expect(first.dict.has("Annots")).toBe(false);
+        expect(second.dict.getArray("Annots")?.toArray()).toEqual([widget.ref]);
+        expect(widget.dict.getRef("Parent")).toEqual(approval.getRef());
+        expect(widget.pageRef).toEqual(second.ref);
+        expect(widget.dict.getName("Type")?.value).toBe("Annot");
+        expect(widget.dict.getName("Subtype")?.value).toBe("Widget");
+        expect(widget.rect).toEqual([10, 20, 130, 52]);
+        expect(widget.dict.getNumber("F")?.value).toBe(4);
+        expect(widget.dict.has("AS")).toBe(false);
+        expect(widget.dict.getDict("MK")?.size).toBe(1);
+        expect(widget.getAppearanceCharacteristics()?.borderColor).toEqual([0]);
+        const bs = widget.dict.getDict("BS")!;
+        expect(bs.getNumber("W")?.value).toBe(1);
+        expect(bs.getName("S")?.value).toBe("S");
+
+        const ap = widget.dict.getDict("AP")!;
+        expect(ap.size).toBe(1);
+        expect(ap.getRef("N")).toBeInstanceOf(PdfRef);
+        const stream = widget.getNormalAppearance()!;
+        expect(stream.getName("Type")?.value).toBe("XObject");
+        expect(stream.getName("Subtype")?.value).toBe("Form");
+        expect(parseRect(stream.get("BBox"))).toEqual([0, 0, 120, 32]);
+        expect(stream.getDict("Resources")?.size).toBe(0);
+        expect(new TextDecoder().decode(stream.getDecodedData())).toBe(stroke);
+      }
+
+      check(pdf);
+      check(await PDF.load(await pdf.save()));
+    });
+
+    it.each([
+      { options: {}, paint: "" },
+      { options: { rotate: degrees(0) }, paint: "" },
+      { options: { rotate: degrees(90) }, paint: "" },
+      { options: { borderWidth: 2 }, paint: "" },
+      { options: { borderColor: grayscale(0) }, paint: stroke },
+      { options: { ...outline, borderWidth: 0 }, paint: "" },
+      { options: { backgroundColor: grayscale(1) }, paint: "q\n1 g\n0 0 120 32 re\nf\nQ\n" },
+    ])("uses only the specified styling for $options", async ({ options, paint }) => {
+      const pdf = PDF.create();
+      const page = pdf.addPage();
+      const field = pdf.getOrCreateForm().createSignatureField("approval", options);
+      page.drawField(field, box);
+
+      const saved = await PDF.load(await pdf.save());
+      const [widget] = saved.getForm()!.getSignatureField("approval")!.getWidgets();
+      const mk = widget.dict.getDict("MK");
+      const { backgroundColor, borderColor, borderWidth, rotate } = options;
+      expect(mk?.size).toBe(backgroundColor || borderColor || rotate ? 1 : undefined);
+      expect(mk?.getNumber("R")?.value).toBe(rotate?.angle);
+      expect(widget.getAppearanceCharacteristics()?.backgroundColor).toEqual(
+        backgroundColor && [1],
+      );
+      expect(widget.getAppearanceCharacteristics()?.borderColor).toEqual(borderColor && [0]);
+      expect(widget.getBorderStyle()?.width).toBe(borderWidth);
+      expect(new TextDecoder().decode(widget.getNormalAppearance()!.getDecodedData())).toBe(paint);
+    });
+
+    it.each([
+      { x: 0, y: 0, width: 0, height: 8, pageSize: [0, 8], localSize: [0, 8] },
+      { x: 0, y: 0, width: 8, height: 0, pageSize: [8, 0], localSize: [8, 0] },
+      { x: 0, y: 0, width: 0, height: 0, pageSize: [0, 0], localSize: [0, 0] },
+      { x: 0.0000049, y: 0, width: 0.000001, height: 8, pageSize: [0.00001, 8], localSize: [0, 8] },
+      { x: 0.000006, y: 0, width: 0.000006, height: 8, pageSize: [0, 8], localSize: [0.00001, 8] },
+      { x: 0, y: 0.000006, width: 8, height: 0.000006, pageSize: [8, 0], localSize: [8, 0.00001] },
+    ])(
+      "keeps an empty appearance when a saved side collapses for %o",
+      async ({ pageSize, localSize, ...rect }) => {
+        const pdf = PDF.create();
+        const page = pdf.addPage();
+        const style = { ...outline, backgroundColor: grayscale(1) };
+        const field = pdf.getOrCreateForm().createSignatureField("approval", style);
+        page.drawField(field, rect);
+
+        const saved = await PDF.load(await pdf.save());
+        const [widget] = saved.getForm()!.getSignatureField("approval")!.getWidgets();
+        expect(saved.getPage(0)!.dict.getArray("Annots")?.at(0)).toEqual(widget.ref);
+        expect(widget.getAppearanceCharacteristics()).toMatchObject({
+          backgroundColor: [1],
+          borderColor: [0],
+        });
+        expect(widget.getBorderStyle()?.width).toBe(1);
+        const stream = widget.getNormalAppearance()!;
+        expect([widget.width, widget.height]).toEqual(pageSize);
+        expect(parseRect(stream.get("BBox"))).toEqual([0, 0, ...localSize]);
+        expect(stream.getDecodedData()).toHaveLength(0);
+      },
+    );
+
+    it.each([0.5, 1, 8])("fills then strokes a %s pt wide widget", width => {
+      const pdf = PDF.create();
+      const page = pdf.addPage();
+      const style = { ...outline, backgroundColor: grayscale(1) };
+      const field = pdf.getOrCreateForm().createSignatureField("approval", style);
+      page.drawField(field, { ...box, width, height: 8 });
+
+      const stream = field.getWidgets()[0].getNormalAppearance()!;
+      expect(new TextDecoder().decode(stream.getDecodedData())).toBe(
+        `q\n1 g\n0 0 ${width} 8 re\nf\nQ\nq\n0 G\n1 w\n0.5 0.5 ${width - 1} 7 re\nS\nQ\n`,
+      );
+    });
+
+    it.each([undefined, 3, 5])("preserves incoming SigFlags %s", async flags => {
+      const pdf = PDF.create();
+      const page = pdf.addPage();
+      const form = pdf.getOrCreateForm();
+      const field = form.createSignatureField("approval");
+      const dict = form.acroForm().getDict();
+
+      if (flags === undefined) {
+        dict.delete("SigFlags");
+      } else {
+        dict.set("SigFlags", PdfNumber.of(flags));
+      }
+
+      page.drawField(field, box);
+      expect(dict.getNumber("SigFlags")?.value).toBe(flags);
+      const saved = await PDF.load(await pdf.save());
+      expect(saved.getForm()!.acroForm().getDict().getNumber("SigFlags")?.value).toBe(flags);
+    });
+
+    function expectRefusal(pdf: PDF, page: number, message: string) {
+      const field = pdf.getForm()!.getSignatureField("approval")!;
+      const snapshot = () => ({
+        field: serializeObject(field.getDict()),
+        widgets: field.getWidgets().map(w => [w.ref, serializeObject(w.dict)]),
+        pages: pdf.getPages().map(p => serializeObject(p.dict)),
+        registered: pdf.context.registry.getNewObjects().size,
+      });
+      const before = snapshot();
+
+      expect(() => pdf.getPage(page)!.drawField(field, box)).toThrow(message);
+      expect(snapshot()).toEqual(before);
+    }
+
+    const duplicate =
+      'Signature field "approval" already has a widget. Use another unsigned signature field for a second box.';
+    const signed =
+      'Signature field "approval" is already signed. Create a new unsigned signature field.';
+
+    it("rejects a second widget on the same or another page", async () => {
+      const pdf = PDF.create();
+      const page = pdf.addPage();
+      pdf.addPage();
+      page.drawField(pdf.getOrCreateForm().createSignatureField("approval"), box);
+
+      expectRefusal(pdf, 0, duplicate);
+      expectRefusal(pdf, 1, duplicate);
+      const saved = await PDF.load(await pdf.save());
+      expectRefusal(saved, 0, duplicate);
+      expectRefusal(saved, 1, duplicate);
+    });
+
+    it("recognizes an unsigned merged widget on load", async () => {
+      const pdf = PDF.create();
+      const page = pdf.addPage();
+      pdf.addPage();
+      const field = pdf.getOrCreateForm().createSignatureField("approval");
+      const dict = field.getDict();
+      dict.delete("Kids");
+      dict.set("Subtype", PdfName.of("Widget"));
+      dict.set("Rect", new PdfArray([10, 20, 130, 52].map(value => PdfNumber.of(value))));
+      dict.set("P", page.ref);
+      page.dict.set("Annots", PdfArray.of(field.getRef()!));
+
+      expectRefusal(await PDF.load(await pdf.save()), 1, duplicate);
+    });
+
+    it("rejects a second widget through a field retained across reloadFields", async () => {
+      const pdf = PDF.create();
+      const page = pdf.addPage();
+      const form = pdf.getOrCreateForm();
+      const original = form.createSignatureField("approval");
+      expect(original.getWidgets()).toHaveLength(0);
+
+      form.reloadFields();
+      page.drawField(form.getSignatureField("approval")!, box);
+
+      expect(() => page.drawField(original, box)).toThrow(duplicate);
+      const saved = await PDF.load(await pdf.save());
+      expect(saved.getForm()!.getSignatureField("approval")!.getWidgets()).toHaveLength(1);
+      expect(saved.getPage(0)!.dict.getArray("Annots")).toHaveLength(1);
+    });
+
+    it.each([true, false])("checks signed status first (widget present: %s)", async drawn => {
+      const pdf = PDF.create();
+      const page = pdf.addPage();
+      pdf.addPage();
+      const field = pdf.getOrCreateForm().createSignatureField("approval");
+
+      if (drawn) {
+        page.drawField(field, box);
+      }
+
+      field.getDict().set("V", PdfDict.of({ Type: PdfName.of("Sig") }));
+      expectRefusal(pdf, 0, signed);
+      expectRefusal(await PDF.load(await pdf.save()), 1, signed);
+    });
+  });
+
   it("places a text field on a page", async () => {
     const pdf = PDF.create();
     pdf.addPage({ size: "letter" });

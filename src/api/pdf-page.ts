@@ -587,7 +587,7 @@ export class PDFPage {
    * @param options - Position, size, and option settings
    * @throws {Error} If page has no context (not attached to a document)
    * @throws {Error} If field is not a terminal field
-   * @throws {Error} If field is a signature field (use form.createSignatureField)
+   * @throws {Error} If a signature field is already signed or already has a widget
    * @throws {Error} If field is a radio group and option is not specified
    * @throws {Error} If radio option is invalid for the field
    *
@@ -610,12 +610,23 @@ export class PDFPage {
       throw new Error(`Cannot draw non-terminal field "${field.name}"`);
     }
 
-    // Signature fields use merged field+widget model and are created via createSignatureField
+    // ISO 32000-2:2020 §12.7.5.5 limits a signature field to one widget.
     if (field instanceof SignatureField) {
-      throw new Error(
-        `Signature fields cannot be drawn with drawField. ` +
-          `Use form.createSignatureField() which creates the widget automatically.`,
-      );
+      if (field.isSigned()) {
+        throw new Error(
+          `Signature field "${field.name}" is already signed. Create a new unsigned signature field.`,
+        );
+      }
+
+      // A field retained across reloadFields() can have a stale widget cache.
+      const dict = field.acroField();
+      const kids = dict.getArray("Kids", this.ctx.resolve.bind(this.ctx));
+
+      if (dict.has("Rect") || kids?.length) {
+        throw new Error(
+          `Signature field "${field.name}" already has a widget. Use another unsigned signature field for a second box.`,
+        );
+      }
     }
 
     // Validate radio group option requirement
@@ -778,6 +789,14 @@ export class PDFPage {
     }
 
     const generator = new AppearanceGenerator(acroForm, this.ctx.registry);
+
+    if (field instanceof SignatureField) {
+      const stream = generator.generateSignatureAppearance(widget);
+
+      widget.setNormalAppearance(stream);
+
+      return;
+    }
 
     if (field instanceof TextField) {
       const stream = generator.generateTextAppearance(field, widget);

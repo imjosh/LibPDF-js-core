@@ -765,7 +765,7 @@ Draw a form field widget on this page.
 
 **Throws**:
 
-- `Error` - If field is a signature field
+- `Error` - If a signature field is signed or already has a widget on any page
 - `Error` - If radio group option is missing or invalid
 
 ```typescript
@@ -801,6 +801,16 @@ page.drawField(paymentRadio, {
   option: "PayPal",
 });
 ```
+
+You can place a new or loaded unsigned signature field once. For another box, create
+[another signature field](/docs/api/pdf-form#createsignaturefieldname-options).
+If either dimension rounds to zero in the saved page rectangle or appearance box,
+LibPDF keeps the widget and its styling but leaves the normal appearance empty.
+
+LibPDF uses a separate widget with a `/Parent` link even for one box. ISO 32000-2:2020
+§12.7.5.5 limits a signature field to one widget. Section 12.7.4.1, Table 226 allows a
+separate child, and §12.5.6.19, Table 191 permits this link. ISO 32000-1:2008
+§12.5.6.19, Table 188 describes the link as absent for a single widget.
 
 ---
 

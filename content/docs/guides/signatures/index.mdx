@@ -170,12 +170,13 @@ For now, you can add visual elements like text or images separately using the dr
 
 ## Signature Fields
 
-Sign an existing signature field:
+You can [draw a box for an unsigned field](/docs/api/pdf-form#createsignaturefieldname-options).
+When you sign that field, LibPDF replaces the box with an invisible widget. This applies
+both when you supply its name and when `pdf.sign()` selects it as the first unsigned field.
+
+Use `fieldName` to sign an existing field.
 
 ```ts
-const form = pdf.getForm();
-const signatureField = form?.getSignatureField("SignatureField1");
-
 await pdf.sign({
   signer,
   fieldName: "SignatureField1",
@@ -184,7 +185,8 @@ await pdf.sign({
 
 ### Create New Signature Field
 
-If the field doesn't exist, it will be created automatically:
+To preserve a box for a later signer, pass a new, unused name. LibPDF creates a
+separate signature field. Signing an earlier unsigned field by default also preserves the box.
 
 ```ts
 await pdf.sign({
