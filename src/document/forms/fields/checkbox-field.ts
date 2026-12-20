@@ -17,7 +17,7 @@ import type { AcroFormLike } from "./types";
  */
 export class CheckboxField extends TerminalField {
   readonly type = "checkbox" as const;
-  private fallbackOnValue?: string;
+  private readonly fallbackOnValue?: string;
 
   constructor(
     dict: PdfDict,
@@ -28,7 +28,7 @@ export class CheckboxField extends TerminalField {
     onValue?: string,
   ) {
     super(dict, ref, registry, acroForm, name);
-    this.fallbackOnValue = onValue;
+    this.fallbackOnValue = onValue ?? this.getUndrawnValue();
   }
 
   /**
@@ -65,22 +65,25 @@ export class CheckboxField extends TerminalField {
    * Before drawing, use the creation name or a reloaded field's non-off value.
    */
   getOnValue(): string {
-    const onValue = this.getOnValues()[0];
+    return this.getOnValues()[0] ?? this.fallbackOnValue ?? "Yes";
+  }
 
-    if (onValue) {
-      return onValue;
+  private getUndrawnValue(): string | undefined {
+    // Capture /V before uncheck() can replace it. A drawn field gets its name from its widgets.
+    if (this.dict.has("Rect")) {
+      return undefined;
     }
 
-    // Keep /V across the first draw. The new widget is attached before it has /AP.
-    if (!this.fallbackOnValue && this.getWidgets().length === 0) {
-      const value = this.getValue();
-
-      if (value && value !== "Off") {
-        this.fallbackOnValue = value;
-      }
+    if (
+      this.dict.has("Kids") &&
+      this.dict.getArray("Kids", this.registry.resolve.bind(this.registry))?.length !== 0
+    ) {
+      return undefined;
     }
 
-    return this.fallbackOnValue ?? "Yes";
+    const value = this.getValue();
+
+    return value && value !== "Off" ? value : undefined;
   }
 
   /**

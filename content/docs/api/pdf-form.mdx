@@ -404,6 +404,11 @@ Create a new checkbox field.
 
 **Returns**: `CheckboxField`
 
+**Throws**:
+
+- `Error` - If the field name already exists
+- `TypeError` - If a supplied non-null `onValue` is not a string, is empty, is `"Off"`, contains NUL or has an unpaired Unicode surrogate
+
 **CheckboxSymbol**: `"check"` | `"cross"` | `"square"`
 
 ```typescript
@@ -429,7 +434,8 @@ Before the first draw, `getOnValue()` returns the name you chose, but
 Calling `check()` or setting a checked value throws until you draw a copy.
 
 If you call `form.reloadFields()` or reopen the PDF before drawing, LibPDF uses
-the current checked value as the name. An unchecked field loses its custom name
+the checked value at load time as the name, even if you then uncheck the box.
+A field that is unchecked at load time loses its custom name
 and falls back to `"Yes"`, even if it has a reset value.
 
 If you edit the PDF appearance dictionaries, the first usable on-state name in

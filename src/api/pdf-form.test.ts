@@ -569,6 +569,19 @@ describe("Field Creation", () => {
         },
       );
 
+      it(
+        "reports a non-string onValue before registration with defaultChecked=" + defaultChecked,
+        () => {
+          const form = PDF.create().getOrCreateForm();
+
+          // @ts-expect-error A JavaScript caller can pass a number.
+          expect(() => form.createCheckbox("new", { onValue: 123, defaultChecked })).toThrow(
+            'onValue for "new" must be a string, got number',
+          );
+          expect(form.getField("new")).toBeUndefined();
+        },
+      );
+
       it.each(["", "Off", "A\0B", "\ud800", "\udc00"])(
         "rejects onValue %j before registration with defaultChecked=" + defaultChecked,
         async onValue => {
@@ -588,7 +601,7 @@ describe("Field Creation", () => {
           expect(() => form.createCheckbox("new", { onValue, defaultChecked })).toThrow(
             expect.objectContaining({
               name: "TypeError",
-              message: expect.stringContaining("onValue"),
+              message: expect.stringContaining(`onValue for "new"`),
             }),
           );
           expect(registry.nextObjectNumber).toBe(next);
@@ -874,6 +887,29 @@ describe("drawField", () => {
           const reopened = await PDF.load(await loaded.save());
 
           expectCheckbox(reopened.getForm()!.getCheckbox("c")!, on, value, reset, 1);
+        },
+      );
+
+      it.each([false, true])(
+        "keeps the saved name when unchecked before drawing (read first: %s)",
+        async readFirst => {
+          const pdf = PDF.create();
+          pdf.addPage();
+          pdf.getOrCreateForm().createCheckbox("c", { onValue: "On", defaultChecked: true });
+
+          const loaded = await reload(pdf);
+          const box = loaded.getForm()!.getCheckbox("c")!;
+
+          if (readFirst) {
+            expect(box.getOnValue()).toBe("On");
+          }
+
+          box.uncheck();
+          loaded.getPage(0)!.drawField(box, firstBox);
+          expectCheckbox(box, "On", "Off", "On", 1);
+
+          const reopened = await PDF.load(await loaded.save());
+          expectCheckbox(reopened.getForm()!.getCheckbox("c")!, "On", "Off", "On", 1);
         },
       );
 

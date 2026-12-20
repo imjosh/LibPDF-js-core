@@ -643,13 +643,21 @@ export class PDFForm {
 
     const onValue = options.onValue ?? "Yes";
 
+    if (typeof onValue !== "string") {
+      throw new TypeError(`onValue for "${name}" must be a string, got ${typeof onValue}`);
+    }
+
     if (!onValue || onValue === "Off") {
-      throw new TypeError('onValue must be a nonempty name other than "Off"');
+      throw new TypeError(
+        `onValue for "${name}" must be a nonempty name other than "Off", got ${JSON.stringify(onValue)}`,
+      );
     }
 
     // PDF names exclude byte zero (ISO 32000-2:2020, EC3, §7.3.5, Table 4).
     if (onValue.includes("\0") || /\p{Surrogate}/u.test(onValue)) {
-      throw new TypeError("onValue must not contain NUL or unpaired surrogates");
+      throw new TypeError(
+        `onValue for "${name}" must not contain NUL or unpaired surrogates, got ${JSON.stringify(onValue)}`,
+      );
     }
 
     const isChecked = options.defaultChecked ?? false;
