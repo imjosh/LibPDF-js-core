@@ -33,6 +33,8 @@ import type { ObjectRegistry } from "../object-registry";
  */
 export type FormFont = EmbeddedFont | ExistingFont;
 
+type WinAnsiWidths = "standard" | ReadonlySet<number>;
+
 /**
  * Existing font from PDF's default resources.
  *
@@ -55,6 +57,7 @@ export class ExistingFont {
 
   /** Underlying SimpleFont if resolved from PDF (for non-CID fonts) */
   private readonly simpleFont: SimpleFont | null;
+  private readonly winAnsiWidths: WinAnsiWidths | null;
 
   /** Underlying CIDFont if resolved from PDF (for CID fonts) */
   private readonly cidFont: CIDFont | null;
@@ -68,10 +71,12 @@ export class ExistingFont {
     simpleFont: SimpleFont | null = null,
     isCIDFont = false,
     cidFont: CIDFont | null = null,
+    winAnsiWidths: WinAnsiWidths | null = null,
   ) {
     this.name = name;
     this.ref = ref;
     this.simpleFont = simpleFont;
+    this.winAnsiWidths = winAnsiWidths;
     this.isCIDFont = isCIDFont;
     this.cidFont = cidFont;
 
@@ -185,6 +190,55 @@ export class ExistingFont {
     }
 
     return codes;
+  }
+
+  /**
+   * Encode one Tj operand only if every glyph agrees with the layout metrics.
+   */
+  tryEncodeWinAnsiAppearance(text: string): Uint8Array | null {
+    const font = this.simpleFont;
+    const widths = this.winAnsiWidths;
+
+    if (!font || !widths) {
+      return null;
+    }
+
+    const encoding = font.getEncoding();
+    const bytes: number[] = [];
+
+    for (const char of text) {
+      const unicode = char.codePointAt(0)!;
+      const code = encoding.getCode(unicode);
+      const glyph = unicodeToGlyphName(unicode);
+
+      // ISO 32000-2:2020, Annex D.2, Table D.2. WinAnsi uses space and hyphen
+      // at A0 and AD, where our metrics lookup uses nbspace and softhyphen.
+      if (code === undefined || code === 0xa0 || code === 0xad || !glyph) {
+        return null;
+      }
+
+      if (getStandard14GlyphWidth(font.baseFontName, glyph) === undefined) {
+        return null;
+      }
+
+      // Several unassigned codes map to bullet. Layout uses the reverse
+      // mapping, which can have a different explicit width from bullet at 95.
+      const drawnCode = glyph === "bullet" ? 0x95 : code;
+
+      // Outside /Widths the PDF uses MissingWidth, while layout falls back to
+      // standard metrics (ISO 32000-2:2020, §9.6.2.1, Table 109).
+      if (widths !== "standard" && (!widths.has(code) || !widths.has(drawnCode))) {
+        return null;
+      }
+
+      if (drawnCode !== code && font.getWidth(drawnCode) !== font.getWidth(code)) {
+        return null;
+      }
+
+      bytes.push(drawnCode);
+    }
+
+    return Uint8Array.from(bytes);
   }
 
   /**
@@ -357,56 +411,6 @@ export function mapToStandardFont(name: string): string | null {
   return null;
 }
 
-// Track only fonts whose original dictionary establishes WinAnsi. The parsed
-// encoding alone can also come from a fallback or an encoding dictionary.
-const winAnsiAppearanceFonts = new WeakMap<ExistingFont, SimpleFont>();
-
-/**
- * Encode one Tj operand only if every glyph agrees with the layout metrics.
- */
-export function tryEncodeWinAnsiAppearance(
-  existing: ExistingFont,
-  text: string,
-): Uint8Array | null {
-  const font = winAnsiAppearanceFonts.get(existing);
-
-  if (!font) {
-    return null;
-  }
-
-  const encoding = font.getEncoding();
-  const bytes = new Uint8Array(text.length);
-  let index = 0;
-
-  for (const char of text) {
-    const unicode = char.codePointAt(0)!;
-    const code = encoding.getCode(unicode);
-    const glyph = unicodeToGlyphName(unicode);
-
-    // ISO 32000-2:2020, Annex D.2, Table D.2. WinAnsi uses space and hyphen
-    // at A0 and AD, where our metrics lookup uses nbspace and softhyphen.
-    if (code === undefined || code === 0xa0 || code === 0xad || !glyph) {
-      return null;
-    }
-
-    if (getStandard14GlyphWidth(font.baseFontName, glyph) === undefined) {
-      return null;
-    }
-
-    // Several unassigned codes map to bullet. Layout uses the reverse
-    // mapping, which can have a different explicit width from bullet at 95.
-    const drawnCode = glyph === "bullet" ? 0x95 : code;
-
-    if (drawnCode !== code && font.getWidth(drawnCode) !== font.getWidth(code)) {
-      return null;
-    }
-
-    bytes[index++] = drawnCode;
-  }
-
-  return bytes;
-}
-
 /**
  * Parse an existing font from the PDF's resources.
  *
@@ -459,17 +463,13 @@ export function parseExistingFont(
         // Parse as SimpleFont for accurate metrics
         try {
           const simpleFont = parseSimpleFont(resolved, { resolver });
-          const existing = new ExistingFont(name, ref, simpleFont);
+          // A parsed encoding can also come from a fallback or an encoding dictionary.
+          const widths =
+            encoding === "WinAnsiEncoding" && resolved.type === "dict"
+              ? getWinAnsiWidths(simpleFont, resolved, registry)
+              : null;
 
-          if (
-            encoding === "WinAnsiEncoding" &&
-            resolved.type === "dict" &&
-            isUnembeddedLatinFont(simpleFont, resolved, registry)
-          ) {
-            winAnsiAppearanceFonts.set(existing, simpleFont);
-          }
-
-          return existing;
+          return new ExistingFont(name, ref, simpleFont, false, null, widths);
         } catch {
           // Ignore parsing errors for existing fonts
         }
@@ -480,11 +480,50 @@ export function parseExistingFont(
   return new ExistingFont(name, ref, null, isCIDFont, cidFont);
 }
 
+function getWinAnsiWidths(
+  font: SimpleFont,
+  dict: PdfDict,
+  registry: ObjectRegistry,
+): WinAnsiWidths | null {
+  if (!isUnembeddedLatinFont(font, dict, registry)) {
+    return null;
+  }
+
+  if (!dict.has("Widths")) {
+    return "standard";
+  }
+
+  // parseSimpleFont already resolved the array and its entries. Use only cached values.
+  const cached: RefResolver = ref => registry.getObject(ref);
+  const widths = dict.getArray("Widths", cached);
+  const { firstChar, lastChar } = font;
+
+  if (
+    !widths ||
+    !dict.getNumber("FirstChar", cached)?.isInteger() ||
+    !dict.getNumber("LastChar", cached)?.isInteger() ||
+    firstChar < 0 ||
+    lastChar > 255
+  ) {
+    return null;
+  }
+
+  const codes = new Set<number>();
+  for (let code = firstChar; code <= lastChar; code++) {
+    if (widths.at(code - firstChar, cached)?.type === "number") {
+      codes.add(code);
+    }
+  }
+
+  return codes;
+}
+
 function isUnembeddedLatinFont(font: SimpleFont, dict: PdfDict, registry: ObjectRegistry): boolean {
   const name = font.baseFontName;
 
   if (
     font.subtype !== "Type1" ||
+    // isStandard14Font also accepts subset prefixes.
     !STANDARD_14_FONTS.some(face => face === name) ||
     !isWinAnsiStandard14(name)
   ) {

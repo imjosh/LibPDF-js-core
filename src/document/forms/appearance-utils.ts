@@ -36,7 +36,6 @@ import {
   isEmbeddedFont,
   isExistingFont,
   mapToStandardFont,
-  tryEncodeWinAnsiAppearance,
 } from "./form-font";
 
 /**
@@ -731,7 +730,7 @@ export function encodeTextForFont(text: string, font: FormFont): PdfString {
     return PdfString.fromBytes(font.encodeTextToBytes(text));
   }
 
-  const bytes = tryEncodeWinAnsiAppearance(font, text);
+  const bytes = font.tryEncodeWinAnsiAppearance(text);
 
   return bytes ? new PdfString(bytes) : PdfString.fromString(text);
 }
