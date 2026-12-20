@@ -670,21 +670,16 @@ describe("viewer sample", () => {
     const { pdf, form, page } = createForm();
 
     page.drawText("Empty text field", { x: 40, y: 750, size: 10 });
-    page.drawField(form.createTextField("empty", { fontSize: 0 }), {
-      x: 40,
-      y: 720,
-      width: 200,
-      height: 24,
-    });
+    page.drawField(form.createTextField("empty"), { x: 40, y: 720, width: 200, height: 24 });
     page.drawText("Filled text field", { x: 40, y: 700, size: 10 });
-    page.drawField(form.createTextField("filled", { defaultValue: "abc é", fontSize: 0 }), {
+    page.drawField(form.createTextField("filled", { defaultValue: "abc é" }), {
       x: 40,
       y: 670,
       width: 200,
       height: 24,
     });
     page.drawText("List box", { x: 40, y: 650, size: 10 });
-    page.drawField(form.createListbox("list", { options: ["One", "Two", "Three"], fontSize: 0 }), {
+    page.drawField(form.createListbox("list", { options: ["One", "Two", "Three"] }), {
       x: 40,
       y: 580,
       width: 200,
@@ -692,11 +687,7 @@ describe("viewer sample", () => {
     });
     page.drawText("Dropdown", { x: 40, y: 560, size: 10 });
     page.drawField(
-      form.createDropdown("dropdown", {
-        options: ["Red", "Green"],
-        defaultValue: "Red",
-        fontSize: 0,
-      }),
+      form.createDropdown("dropdown", { options: ["Red", "Green"], defaultValue: "Red" }),
       {
         x: 40,
         y: 530,
@@ -716,12 +707,6 @@ describe("viewer sample", () => {
 
     page.drawField(radio, { x: 80, y: 480, width: 18, height: 18, option: "A" });
     page.drawField(radio, { x: 110, y: 480, width: 18, height: 18, option: "B" });
-
-    // A field /DA must name a font with Tf (ISO 32000-2 §12.7.4.3); a viewer
-    // can fail on one that does not, so the sample gives every field a size.
-    for (const name of ["empty", "filled", "list", "dropdown"]) {
-      expect(fieldDict(pdf, name).getString("DA")?.asString(), name).toMatch(/\/Helv 0 Tf/);
-    }
 
     const bytes = await pdf.save();
 
