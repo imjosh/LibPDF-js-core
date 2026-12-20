@@ -357,6 +357,120 @@ describe("PDFPage inherited resources", () => {
   });
 });
 
+describe("PDFPage annotation appends", () => {
+  const rect = { x: 50, y: 600, width: 18, height: 18 };
+  const uri = "https://example.com";
+
+  function annotationRefs(pdf: PDF, index = 0) {
+    const page = pdf.getPage(index)!;
+
+    return page.dict.getArray("Annots", ref => pdf.getObject(ref))?.toArray();
+  }
+
+  function drawCheckbox(pdf: PDF, name: string, y: number) {
+    const field = pdf.getOrCreateForm().createCheckbox(name);
+    pdf.getPage(0)!.drawField(field, { ...rect, y });
+
+    return field.getWidgets()[0].ref!;
+  }
+
+  function widgetRef(pdf: PDF, name: string) {
+    const field = pdf.getForm()!.getCheckbox(name)!;
+    const widgets = field.getWidgets();
+
+    expect(widgets).toHaveLength(1);
+    expect(widgets[0].dict.getName("Subtype")?.value).toBe("Widget");
+    expect(widgets[0].dict.getRef("Parent")).toEqual(field.getRef());
+
+    return widgets[0].ref;
+  }
+
+  function linkRef(pdf: PDF) {
+    const links = pdf.getPage(0)!.getLinkAnnotations();
+
+    expect(links).toHaveLength(1);
+    expect(links[0].uri).toBe(uri);
+
+    return links[0].ref;
+  }
+
+  it("creates /Annots and refreshes cached annotations after a second append", () => {
+    const pdf = PDF.create();
+    const page = pdf.addPage();
+    expect(page.dict.has("Annots")).toBe(false);
+
+    const first = page.addLinkAnnotation({ rect, uri });
+    const direct = page.dict.getArray("Annots");
+    expect(page.getAnnotations().map(a => a.ref)).toEqual([first.ref]);
+
+    const second = page.addLinkAnnotation({ rect: { ...rect, y: 550 }, uri });
+    expect(direct?.toArray()).toEqual([first.ref, second.ref]);
+    expect(page.getAnnotations().map(a => a.ref)).toEqual([first.ref, second.ref]);
+  });
+
+  it("leaves a shared indirect /Annots array empty on the other page", async () => {
+    const source = PDF.create();
+    const shared = source.register(new PdfArray());
+    source.addPage().dict.set("Annots", shared);
+    source.addPage().dict.set("Annots", shared);
+
+    const input = await source.save({ incremental: false });
+    const pdf = await PDF.load(input);
+    const widget = drawCheckbox(pdf, "agree", 600);
+
+    expect(annotationRefs(pdf)).toEqual([widget]);
+    expect(annotationRefs(pdf, 1)).toEqual([]);
+
+    const output = await pdf.save({ incremental: true });
+    expect(output.subarray(0, input.length)).toEqual(input);
+
+    const reopened = await PDF.load(output);
+
+    expect(annotationRefs(reopened)).toEqual([widget]);
+    expect(annotationRefs(reopened, 1)).toEqual([]);
+  });
+
+  describe.each([false, true])("indirect /Annots (incremental: %s)", incremental => {
+    it.each(["Widget", "Link"])("keeps the original widget when appending a %s", async subtype => {
+      const source = PDF.create();
+      const page = source.addPage();
+      const original = drawCheckbox(source, "agree", 650);
+      page.dict.set("Annots", source.register(page.dict.getArray("Annots")!));
+
+      const input = await source.save({ incremental: false });
+      const pdf = await PDF.load(input);
+      const loadedPage = pdf.getPage(0)!;
+      expect(loadedPage.dict.getRef("Annots")).toBeDefined();
+      expect(annotationRefs(pdf)).toEqual([original]);
+
+      const added =
+        subtype === "Widget"
+          ? drawCheckbox(pdf, "subscribe", 600)
+          : loadedPage.addLinkAnnotation({ rect, uri }).ref!;
+
+      expect(annotationRefs(pdf)).toEqual([original, added]);
+
+      const output = await pdf.save({ incremental });
+
+      if (incremental) {
+        expect(output.subarray(0, input.length)).toEqual(input);
+      }
+
+      const reopened = await PDF.load(output);
+
+      // A full save can renumber the new annotation when it drops the old array.
+      const saved = subtype === "Widget" ? widgetRef(reopened, "subscribe") : linkRef(reopened);
+
+      if (incremental) {
+        expect(saved).toEqual(added);
+      }
+
+      expect(widgetRef(reopened, "agree")).toEqual(original);
+      expect(annotationRefs(reopened)).toEqual([original, saved]);
+    });
+  });
+});
+
 describe("embedPage boxes and inheritance", () => {
   function getBBox(pdf: PDF, ref: PdfRef): number[] {
     const xobject = pdf.getObject(ref);
