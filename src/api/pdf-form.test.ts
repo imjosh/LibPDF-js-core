@@ -576,7 +576,10 @@ describe("Field Creation", () => {
 
           // @ts-expect-error A JavaScript caller can pass a number.
           expect(() => form.createCheckbox("new", { onValue: 123, defaultChecked })).toThrow(
-            'onValue for "new" must be a string, got number',
+            expect.objectContaining({
+              constructor: TypeError,
+              message: 'onValue for "new" must be a string, got number',
+            }),
           );
           expect(form.getField("new")).toBeUndefined();
         },

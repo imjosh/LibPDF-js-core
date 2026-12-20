@@ -629,7 +629,8 @@ export class PDFForm {
    * @param options - Checkbox options
    * @returns The created checkbox field
    * @throws {Error} If a field with the same name already exists
-   * @throws {TypeError} If onValue is empty, "Off", or contains NUL or an unpaired surrogate
+   * @throws {TypeError} If onValue is not a string, null or undefined, or if the string
+   * is empty, equals "Off", or contains NUL or an unpaired surrogate
    *
    * @example
    * ```typescript

@@ -407,7 +407,8 @@ Create a new checkbox field.
 **Throws**:
 
 - `Error` - If the field name already exists
-- `TypeError` - If a supplied non-null `onValue` is not a string, is empty, is `"Off"`, contains NUL or has an unpaired Unicode surrogate
+- `TypeError` - If `onValue` is empty, equals `"Off"`, contains NUL or has an unpaired Unicode surrogate
+- `TypeError` - If JavaScript passes a value other than a string, `null` or `undefined` for `onValue`
 
 **CheckboxSymbol**: `"check"` | `"cross"` | `"square"`
 
@@ -443,10 +444,11 @@ widget order takes precedence for `getOnValue()`, `check()` and the next draw.
 Drawing another copy leaves existing appearances intact.
 
 <Callout type="warn">
-  Earlier versions could draw a working `"Yes"` checkbox even when you supplied another name.
-  Widgets now use your custom name. An empty string, the exact name `"Off"`, a NUL character or an
-  unpaired Unicode surrogate causes `createCheckbox()` to throw a `TypeError`. To keep the default
-  checked value, omit the option as in `form.createCheckbox("consent")`.
+  Earlier versions could draw a `"Yes"` checkbox even when you supplied a custom name or an invalid
+  value. Widgets now use your custom name. Invalid input such as `onValue: 123` throws a `TypeError`
+  before LibPDF registers the field, even when it starts unchecked. Omit the option as in
+  `form.createCheckbox("consent")` to keep `"Yes"`. In JavaScript, `null` and `undefined` also use
+  this default.
 </Callout>
 
 ---
