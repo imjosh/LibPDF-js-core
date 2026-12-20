@@ -28,7 +28,7 @@ import { AnnotationFlattener } from "#src/annotations/flattener";
 import type { PDFFreeTextAnnotation } from "#src/annotations/free-text";
 import { PDFInkAnnotation } from "#src/annotations/ink";
 import { PDFLineAnnotation } from "#src/annotations/line";
-import { PDFLinkAnnotation } from "#src/annotations/link";
+import { type HighlightMode, PDFLinkAnnotation } from "#src/annotations/link";
 import type { PDFPolygonAnnotation, PDFPolylineAnnotation } from "#src/annotations/polygon";
 import { PDFPopupAnnotation } from "#src/annotations/popup";
 import { PDFCircleAnnotation, PDFSquareAnnotation } from "#src/annotations/square-circle";
@@ -225,7 +225,23 @@ export interface DrawFieldOptions {
   height: number;
   /** Option value (required for radio groups, ignored for other types) */
   option?: string;
+  /**
+   * Effect requested while the mouse button is held down inside this widget.
+   * Omit or pass undefined to leave /H absent (PDF default: "Invert").
+   * Explicit "Invert" writes /I. Viewers decide how to show the effect.
+   * This setting leaves hover, focus, form-wide highlighting and selection unchanged.
+   * For reusable options, use DrawFieldOptions or `as const` to keep the literal type.
+   */
+  highlightMode?: HighlightMode;
 }
+
+// ISO 32000-2:2020 (Errata Collection 3), §12.5.6.19, Table 191.
+const widgetHighlightNames: Record<HighlightMode, string> = {
+  None: "N",
+  Invert: "I",
+  Outline: "O",
+  Push: "P",
+};
 
 /**
  * PDFPage wraps a page dictionary with convenient accessors.
@@ -583,8 +599,12 @@ export class PDFPage {
    * For radio groups, the `option` parameter is required and specifies which
    * radio option this widget represents.
    *
+   * Earlier versions ignored `highlightMode` at runtime. A defined value now
+   * sets /H on this widget or throws before adding it.
+   *
    * @param field - The form field to draw
-   * @param options - Position, size, and option settings
+   * @param options - Position, size, radio choice and highlight mode for the new widget
+   * @throws {TypeError} If a defined highlightMode is not "None", "Invert", "Outline" or "Push"
    * @throws {Error} If page has no context (not attached to a document)
    * @throws {Error} If field is not a terminal field
    * @throws {Error} If field is a signature field (use form.createSignatureField)
@@ -594,14 +614,16 @@ export class PDFPage {
    * @example
    * ```typescript
    * // Text field
-   * await page.drawField(nameField, { x: 100, y: 700, width: 200, height: 24 });
+   * page.drawField(nameField, { x: 100, y: 700, width: 200, height: 24 });
    *
-   * // Checkbox
-   * await page.drawField(agreeBox, { x: 100, y: 650, width: 18, height: 18 });
+   * // Request no press effect for this checkbox.
+   * const copy = form.createCheckbox("sendCopy", { borderColor: grayscale(0) });
+   * page.drawField(copy, { x: 72, y: 640, width: 12, height: 12, highlightMode: "None" });
+   * page.drawText("Send a copy", { x: 88, y: 641, size: 10 });
    *
    * // Radio group - each option needs its own widget
-   * await page.drawField(paymentRadio, { x: 100, y: 550, width: 16, height: 16, option: "Credit" });
-   * await page.drawField(paymentRadio, { x: 100, y: 520, width: 16, height: 16, option: "PayPal" });
+   * page.drawField(paymentRadio, { x: 100, y: 550, width: 16, height: 16, option: "Credit" });
+   * page.drawField(paymentRadio, { x: 100, y: 520, width: 16, height: 16, option: "PayPal" });
    * ```
    */
   drawField(field: FormField, options: DrawFieldOptions): void {
@@ -696,6 +718,19 @@ export class PDFPage {
       Parent: fieldRef,
       F: PdfNumber.of(4), // Print flag
     });
+
+    const { highlightMode } = options;
+
+    if (highlightMode !== undefined) {
+      if (
+        typeof highlightMode !== "string" ||
+        !Object.hasOwn(widgetHighlightNames, highlightMode)
+      ) {
+        throw new TypeError('highlightMode must be "None", "Invert", "Outline" or "Push"');
+      }
+
+      widgetDict.set("H", PdfName.of(widgetHighlightNames[highlightMode]));
+    }
 
     // Get field's styling metadata
     const fieldDict = field.acroField();
