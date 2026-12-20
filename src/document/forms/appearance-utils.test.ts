@@ -202,6 +202,9 @@ describe("WinAnsi field appearances", () => {
     }
 
     const dict = withWidths(ref);
+    dict.getArray("Widths")!.set(0x80 - 32, PdfRef.of(9999));
+    expect(encodeTextForFont("€", parse(dict, registry))).toEqual(PdfString.fromString("€"));
+
     dict.set("Widths", new PdfArray([]));
     expect(encodeTextForFont("€", parse(dict, registry))).toEqual(PdfString.fromString("€"));
   });
