@@ -8,6 +8,7 @@
 
 import { PDF } from "#src/api/pdf";
 import { DropdownField } from "#src/document/forms/fields/choice-fields";
+import { grayscale } from "#src/helpers/colors";
 import { loadFixture, saveTestOutput } from "#src/test-utils";
 import { describe, expect, it } from "vitest";
 
@@ -227,6 +228,50 @@ describe("Form Integration: Text Colors", () => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe("Form Integration: All Field Types", () => {
+  it("draws a loaded signature field and preserves it when flattening other fields", async () => {
+    const template = PDF.create();
+    template.addPage();
+    template.addPage();
+    template.getOrCreateForm().createSignatureField("approval", {
+      borderColor: grayscale(0),
+      borderWidth: 1,
+    });
+
+    const pdf = await PDF.load(await template.save());
+    const form = pdf.getForm()!;
+    const approval = form.getSignatureField("approval")!;
+    expect(approval.getWidgets()).toHaveLength(0);
+    pdf.getPage(1)!.drawField(approval, { x: 10, y: 20, width: 120, height: 32 });
+
+    const bytes = await pdf.save();
+    await saveTestOutput("forms/unsigned-signature.pdf", bytes);
+
+    function checkSignature(doc: PDF) {
+      const field = doc.getForm()!.getSignatureField("approval")!;
+      const [widget] = field.getWidgets();
+      const page = doc.getPage(1)!;
+      expect(field.isSigned()).toBe(false);
+      expect(field.getDict().getArray("Kids")?.toArray()).toEqual([widget.ref]);
+      expect(page.dict.getArray("Annots")?.toArray()).toEqual([widget.ref]);
+      expect(widget.pageRef).toEqual(page.ref);
+      expect(widget.dict.getRef("Parent")).toEqual(field.getRef());
+      expect(widget.rect).toEqual([10, 20, 130, 52]);
+      const stream = widget.getNormalAppearance()!;
+      expect(new TextDecoder().decode(stream.getDecodedData())).toContain("0.5 0.5 119 31 re\nS");
+    }
+
+    const reopened = await PDF.load(bytes);
+    checkSignature(reopened);
+    const fields = reopened.getForm()!;
+    const name = fields.createTextField("name", { defaultValue: "Ada" });
+    reopened.getPage(1)!.drawField(name, { x: 10, y: 80, width: 120, height: 24 });
+    fields.flatten({ skipSignatures: true });
+
+    const flattened = await PDF.load(await reopened.save());
+    expect(flattened.getForm()!.hasField("name")).toBe(false);
+    checkSignature(flattened);
+  });
+
   it("updates appearances for all field types", async () => {
     const pdfBytes = await loadFixture("forms", "fancy_fields.pdf");
     const pdf = await PDF.load(pdfBytes);

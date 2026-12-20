@@ -7,6 +7,7 @@
 
 import { PDF } from "#src/api/pdf";
 import { hexToBytes } from "#src/helpers/buffer";
+import { grayscale } from "#src/helpers/colors";
 import { getSignedAttributeOids } from "#src/signatures/formats/test-helpers";
 import { OID_SIGNING_TIME } from "#src/signatures/oids";
 import { P12Signer } from "#src/signatures/signers";
@@ -18,6 +19,47 @@ import { loadTestSigner, NETWORK_TEST_TIMEOUT, P12_FILES, TEST_TSA_URL } from ".
 
 describe("signing integration", { timeout: NETWORK_TEST_TIMEOUT }, () => {
   describe("B-B signing (basic)", () => {
+    it.each([
+      { earlier: false, fieldName: "approval", selected: "approval" },
+      { earlier: false, fieldName: undefined, selected: "approval" },
+      { earlier: true, fieldName: undefined, selected: "earlier" },
+      { earlier: false, fieldName: "other", selected: "other" },
+    ])(
+      "removes the visible widget only when signing its field (%o)",
+      async ({ earlier, fieldName, selected }) => {
+        const pdf = PDF.create();
+        const page = pdf.addPage();
+        const form = pdf.getOrCreateForm();
+
+        if (earlier) {
+          form.createSignatureField("earlier");
+        }
+
+        const approval = form.createSignatureField("approval", { borderColor: grayscale(0) });
+        page.drawField(approval, { x: 10, y: 20, width: 120, height: 32 });
+        const { bytes } = await pdf.sign({ signer: await loadTestSigner(), fieldName });
+
+        const saved = await PDF.load(bytes);
+        const fields = saved.getForm()!;
+        expect(fields.getSignatureField(selected)!.isSigned()).toBe(true);
+        const field = fields.getSignatureField("approval")!;
+        const [widget] = field.getWidgets();
+        const annots = saved.getPage(0)!.dict.getArray("Annots");
+
+        if (selected === "approval") {
+          expect(field.getDict().has("Kids")).toBe(false);
+          expect(widget.rect).toEqual([0, 0, 0, 0]);
+          expect(annots?.length ?? 0).toBe(0);
+          return;
+        }
+
+        expect(field.isSigned()).toBe(false);
+        expect(widget.rect).toEqual([10, 20, 130, 52]);
+        expect(annots?.toArray()).toEqual([widget.ref]);
+        expect(widget.getNormalAppearance()!.getDecodedData().length).toBeGreaterThan(0);
+      },
+    );
+
     it("signs a simple PDF document", async () => {
       const pdfBytes = await loadFixture("basic", "rot0.pdf");
       const pdf = await PDF.load(pdfBytes);

@@ -9,6 +9,7 @@
  * - text-appearance.ts: Text field appearance (single-line, multiline, comb)
  * - button-appearance.ts: Checkbox, radio button, push button
  * - choice-appearance.ts: Dropdown, listbox
+ * - signature-appearance.ts: Unsigned signature widget
  *
  * PDF Reference: Section 12.5.5 "Appearance Streams"
  */
@@ -41,6 +42,7 @@ export {
 import type { AppearanceContext, ExtractedAppearanceStyle } from "./appearance-utils";
 import * as ButtonAppearance from "./button-appearance";
 import * as ChoiceAppearance from "./choice-appearance";
+import * as SignatureAppearance from "./signature-appearance";
 import * as TextAppearance from "./text-appearance";
 
 /**
@@ -81,6 +83,13 @@ export class AppearanceGenerator {
    */
   private updateCounter(newCounter: number): void {
     this.fontNameCounter = newCounter;
+  }
+
+  /**
+   * Draw only the background and border of an unsigned signature widget.
+   */
+  generateSignatureAppearance(widget: WidgetAnnotation): PdfStream {
+    return SignatureAppearance.generateSignatureAppearance(widget);
   }
 
   // ─────────────────────────────────────────────────────────────────────────────

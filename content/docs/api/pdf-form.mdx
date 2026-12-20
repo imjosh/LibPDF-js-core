@@ -557,7 +557,8 @@ page.drawField(colors, {
 
 ### createSignatureField(name, options?)
 
-Create a new signature field.
+Create an unsigned signature field. The field starts without a widget, the interactive box on a page.
+Use [drawField](/docs/api/pdf-page#drawfieldfield-options) once to place the box.
 
 | Param                       | Type                    | Default  | Description       |
 | --------------------------- | ----------------------- | -------- | ----------------- |
@@ -566,13 +567,29 @@ Create a new signature field.
 | `[options.backgroundColor]` | `Color`                 |          | Background        |
 | `[options.borderColor]`     | `Color`                 |          | Border            |
 | `[options.borderWidth]`     | `number`                | `1`      | Border width      |
+| `[options.rotate]`          | `Degrees`               | `0°`     | Widget rotation   |
 
 **Returns**: `SignatureField`
 
 ```typescript
-const sigField = form.createSignatureField("Signature1");
-// Sign later via pdf.sign({ fieldName: "Signature1", ... })
+import { PDF, grayscale } from "@libpdf/core";
+
+const pdf = PDF.create();
+const page = pdf.addPage();
+const approval = pdf.getOrCreateForm().createSignatureField("approval", {
+  borderColor: grayscale(0),
+  borderWidth: 1,
+});
+page.drawField(approval, { x: 10, y: 20, width: 120, height: 32 });
 ```
+
+Set a border color to draw an outline. A width of zero hides it. LibPDF fills the background
+before drawing the border. If you omit both colors, the widget has an empty appearance.
+
+<Callout type="warn">
+  Signing this field with `pdf.sign()` removes its visible box. To keep the box unsigned, [sign a
+  different field](/docs/guides/signatures#signature-fields) using a unique new `fieldName`.
+</Callout>
 
 ---
 
@@ -704,6 +721,9 @@ console.log(acroForm.defaultAppearance);
 | Method       | Returns   | Description     |
 | ------------ | --------- | --------------- |
 | `isSigned()` | `boolean` | Check if signed |
+
+`isSigned()` currently checks for the presence of `/V`. If a template sets `/V` to an explicit
+PDF null, LibPDF treats the field as signed and rejects placement.
 
 ---
 
