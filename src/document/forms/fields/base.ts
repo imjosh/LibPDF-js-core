@@ -62,7 +62,7 @@ export abstract class FormField {
     return this.dict.getString("T")?.asString() ?? "";
   }
 
-  /** Alternate field name (/TU) for tooltips */
+  /** Alternate name (/TU) shared by all widgets of this field */
   get alternateName(): string | null {
     return this.dict.getString("TU")?.asString() ?? null;
   }
@@ -101,7 +101,7 @@ export abstract class FormField {
    * @example
    * ```typescript
    * const fieldDict = field.acroField();
-   * fieldDict.set("TU", PdfString.fromString("Custom tooltip"));
+   * fieldDict.set("TM", PdfString.fromString("exportName"));
    * ```
    */
   acroField(): PdfDict {

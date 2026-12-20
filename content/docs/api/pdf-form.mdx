@@ -346,13 +346,9 @@ form.resetAll();
 
 ### Describe a field
 
-Use `alternateName` to describe a field for people who use assistive technology. All six field creation methods accept this option. For a radio group, describe the question once. All the buttons share that description.
+Use `alternateName` to give a field a name people can understand. Viewers can use it in messages about the field, and screen readers can read it aloud. All six field creation methods accept this option. For a radio group, describe the question once. All the buttons share that description.
 
-| Param                     | Type     | Default | Description               |
-| ------------------------- | -------- | ------- | ------------------------- |
-| `[options.alternateName]` | `string` | absent  | Field description (`/TU`) |
-
-The PDF viewer decides whether to show the description as a tooltip. Draw a label on the page so it stays visible in print, and give the field a border so readers can see where to type.
+The PDF stores this name as a field description (`/TU`). Each viewer decides whether to show it as a tooltip. Draw a label on the page so it stays visible in print, and give the field a border so readers can see where to type.
 
 ```typescript
 import { PDF, grayscale } from "@libpdf/core";
@@ -392,6 +388,7 @@ Create a new text field.
 | `[options.comb]`            | `boolean`          | `false`    | Fixed-width cells |
 | `[options.alignment]`       | `TextAlignment`    | `"left"`   | Text alignment    |
 | `[options.defaultValue]`    | `string`           |            | Default value     |
+| `[options.alternateName]`   | `string`           |            | Field description |
 | `[options.backgroundColor]` | `Color`            |            | Background        |
 | `[options.borderColor]`     | `Color`            |            | Border            |
 | `[options.borderWidth]`     | `number`           | `1`        | Border width      |
@@ -429,6 +426,7 @@ Create a new checkbox field.
 | `[options.onValue]`         | `string`          | `"Yes"`   | Value when checked |
 | `[options.symbol]`          | `CheckboxSymbol`  | `"check"` | Symbol style       |
 | `[options.defaultChecked]`  | `boolean`         | `false`   | Initially checked  |
+| `[options.alternateName]`   | `string`          |           | Field description  |
 | `[options.backgroundColor]` | `Color`           |           | Background         |
 | `[options.borderColor]`     | `Color`           |           | Border             |
 | `[options.borderWidth]`     | `number`          | `1`       | Border width       |
@@ -465,6 +463,7 @@ Create a new radio button group.
 | `options.options`           | `string[]`          | required   | Available values   |
 | `[options.symbol]`          | `RadioSymbol`       | `"circle"` | Symbol style       |
 | `[options.defaultValue]`    | `string`            |            | Initially selected |
+| `[options.alternateName]`   | `string`            |            | Field description  |
 | `[options.backgroundColor]` | `Color`             |            | Background         |
 | `[options.borderColor]`     | `Color`             |            | Border             |
 | `[options.borderWidth]`     | `number`            | `1`        | Border width       |
@@ -524,6 +523,7 @@ Create a new dropdown (combo box) field.
 | `[options.color]`           | `Color`           |          | Text color         |
 | `[options.editable]`        | `boolean`         | `false`  | Allow custom input |
 | `[options.defaultValue]`    | `string`          |          | Initially selected |
+| `[options.alternateName]`   | `string`          |          | Field description  |
 | `[options.backgroundColor]` | `Color`           |          | Background         |
 | `[options.borderColor]`     | `Color`           |          | Border             |
 
@@ -562,6 +562,7 @@ Create a new list box field.
 | `[options.color]`           | `Color`          |          | Text color               |
 | `[options.multiSelect]`     | `boolean`        | `false`  | Allow multiple selection |
 | `[options.defaultValue]`    | `string[]`       |          | Initially selected       |
+| `[options.alternateName]`   | `string`         |          | Field description        |
 | `[options.backgroundColor]` | `Color`          |          | Background               |
 | `[options.borderColor]`     | `Color`          |          | Border                   |
 
@@ -594,6 +595,7 @@ Create a new signature field.
 | --------------------------- | ----------------------- | -------- | ----------------- |
 | `name`                      | `string`                | required | Unique field name |
 | `[options]`                 | `SignatureFieldOptions` |          |                   |
+| `[options.alternateName]`   | `string`                |          | Field description |
 | `[options.backgroundColor]` | `Color`                 |          | Background        |
 | `[options.borderColor]`     | `Color`                 |          | Border            |
 | `[options.borderWidth]`     | `number`                | `1`      | Border width      |
