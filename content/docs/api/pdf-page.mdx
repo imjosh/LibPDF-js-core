@@ -754,6 +754,12 @@ page.drawOperators([
 
 Draw a form field widget on this page.
 
+For checkboxes and radio groups, choose the mark when you [create the field](/docs/api/pdf-form#createcheckboxname-options). Each new widget uses that choice for its selected appearance and its normal caption (`/MK /CA`). Some viewers show the caption code on hover, for example `8` for a cross. Tooltip behavior varies, so draw a visible label on the page. Omit `symbol` to use the default mark without a caption.
+
+When you add another widget after reloading a form, LibPDF reads the stored symbol. Missing or unrecognized symbols use the default without a caption. Older files may have a stored preference that differs from the original drawing. The old widgets keep their drawings, so the same field can show different marks.
+
+Changing the value preserves complete on and off appearances. Forcing regeneration on fields marked for update can replace custom marks with the default checkbox check or radio dot and ring.
+
 | Param              | Type        | Description                                    |
 | ------------------ | ----------- | ---------------------------------------------- |
 | `field`            | `FormField` | Field to draw                                  |

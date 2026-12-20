@@ -55,6 +55,7 @@ import type {
 import type { Operator } from "#src/content/operators";
 import { AcroForm } from "#src/document/forms/acro-form";
 import { AppearanceGenerator } from "#src/document/forms/appearance-generator";
+import { buttonCaptions, buttonSymbols } from "#src/document/forms/button-appearance";
 import {
   CheckboxField,
   DropdownField,
@@ -582,6 +583,8 @@ export class PDFPage {
    *
    * For radio groups, the `option` parameter is required and specifies which
    * radio option this widget represents.
+   * Each new checkbox or radio widget uses the field's explicit symbol for its
+   * mark and normal caption. Existing widgets keep their artwork.
    *
    * @param field - The form field to draw
    * @param options - Position, size, and option settings
@@ -808,8 +811,8 @@ export class PDFPage {
 
     if (field instanceof CheckboxField) {
       const onValue = field.getOnValue();
-
-      const { on, off } = generator.generateCheckboxAppearance(field, widget, onValue);
+      const symbol = this.applyButtonSymbol(field, widget, buttonSymbols.checkbox);
+      const { on, off } = generator.generateCheckboxAppearance(field, widget, onValue, symbol);
 
       widget.setNormalAppearance(on, onValue);
       widget.setNormalAppearance(off, "Off");
@@ -823,7 +826,13 @@ export class PDFPage {
         throw new Error("Radio field requires an option value");
       }
 
-      const { selected, off } = generator.generateRadioAppearance(field, widget, options.option);
+      const symbol = this.applyButtonSymbol(field, widget, buttonSymbols.radio);
+      const { selected, off } = generator.generateRadioAppearance(
+        field,
+        widget,
+        options.option,
+        symbol,
+      );
 
       widget.setNormalAppearance(selected, options.option);
       widget.setNormalAppearance(off, "Off");
@@ -844,6 +853,24 @@ export class PDFPage {
 
       widget.setNormalAppearance(stream);
     }
+  }
+
+  private applyButtonSymbol<T extends keyof typeof buttonCaptions>(
+    field: CheckboxField | RadioField,
+    widget: WidgetAnnotation,
+    choices: readonly T[],
+  ): T | undefined {
+    const stored = field.acroField().getName("_Symbol")?.value;
+    const symbol = choices.find(choice => choice === stored);
+
+    if (symbol) {
+      const mk = widget.dict.getDict("MK") ?? new PdfDict();
+
+      mk.set("CA", PdfString.fromString(buttonCaptions[symbol]));
+      widget.dict.set("MK", mk);
+    }
+
+    return symbol;
   }
 
   // ─────────────────────────────────────────────────────────────────────────────

@@ -8,15 +8,20 @@
  */
 
 import { ContentStreamBuilder } from "#src/content/content-stream";
+import type { Operator } from "#src/content/operators";
+import { formatPdfNumber } from "#src/helpers/format";
 import {
   beginText,
   endText,
   fill,
+  lineTo,
   moveText,
+  moveTo,
   popGraphicsState,
   pushGraphicsState,
   rectangle,
   setFont,
+  setLineWidth,
   setNonStrokingGray,
   setNonStrokingRGB,
   setStrokingGray,
@@ -41,133 +46,115 @@ import {
   parseDefaultAppearance,
   resolveAppearanceFont,
 } from "./appearance-utils";
-import type { ButtonField, CheckboxField, RadioField } from "./fields";
+import type { ButtonField } from "./fields";
 import type { FormFont } from "./form-font";
 import type { WidgetAnnotation } from "./widget-annotation";
 
-/**
- * ZapfDingbats glyph codes for checkbox/radio.
- */
-const ZAPF_CHECKMARK = "\x34"; // "4" = checkmark in ZapfDingbats
-const ZAPF_CIRCLE = "\x6C"; // "l" = filled circle in ZapfDingbats
+export const buttonSymbols = {
+  checkbox: ["check", "cross", "square"],
+  radio: ["circle", "check", "cross"],
+} as const;
 
-/**
- * Context for button appearance generation.
- */
+type ButtonSymbol = (typeof buttonSymbols)[keyof typeof buttonSymbols][number];
+
+// ZapfDingbats codes for normal captions. The cross itself is stroked.
+export const buttonCaptions = { check: "4", circle: "l", square: "n", cross: "8" } as const;
+
 export type ButtonAppearanceContext = AppearanceContext;
 
-/**
- * Generate appearance streams for a checkbox.
- */
-export function generateCheckboxAppearance(
-  _ctx: ButtonAppearanceContext,
-  _field: CheckboxField,
-  widget: WidgetAnnotation,
-  _onValue: string,
-): { on: PdfStream; off: PdfStream } {
+function drawCross(widget: WidgetAnnotation, borderWidth: number): Operator[] {
   const { width, height } = widget;
+  const size = Math.min(width, height);
+  const lineWidth = size * 0.1;
+  const inset = Math.min(size * 0.3, borderWidth + lineWidth / 2 + 0.5);
+  const right = width - inset;
+  const top = height - inset;
 
-  const mk = widget.getAppearanceCharacteristics();
-  const bs = widget.getBorderStyle();
+  // Rect and path endpoints round separately. A zero stroke would paint a hairline.
+  const saved = (n: number) => Number(formatPdfNumber(n));
+  const [x1, y1, x2, y2] = widget.rect.map(saved);
 
-  const borderColor = mk?.borderColor;
-  const borderWidth = borderColor ? (bs?.width ?? 1) : 0;
+  if (
+    x2 <= x1 ||
+    y2 <= y1 ||
+    saved(size) <= 0 ||
+    saved(lineWidth) <= 0 ||
+    saved(right) <= saved(inset) ||
+    saved(top) <= saved(inset)
+  ) {
+    return [];
+  }
 
-  const bgBorderOps = generateBackgroundAndBorder(
-    width,
-    height,
-    mk?.backgroundColor,
-    borderColor,
-    borderWidth,
-  );
-
-  const size = Math.min(width, height) * 0.7;
-  const fontSize = size;
-  const x = (width - size) / 2;
-  const y = (height - size) / 2 + size * 0.15;
-
-  const onContent = ContentStreamBuilder.from([
-    ...bgBorderOps,
+  return [
     pushGraphicsState(),
-    beginText(),
-    setFont("/ZaDb", fontSize),
-    setNonStrokingGray(0),
-    moveText(x, y),
-    showText(PdfString.fromString(ZAPF_CHECKMARK)),
-    endText(),
+    setStrokingGray(0),
+    setLineWidth(lineWidth),
+    moveTo(inset, inset),
+    lineTo(right, top),
+    moveTo(inset, top),
+    lineTo(right, inset),
+    stroke(),
     popGraphicsState(),
-  ]);
-
-  const offContent = ContentStreamBuilder.from([...bgBorderOps]);
-
-  const resources = buildZapfDingbatsResources();
-
-  return {
-    on: onContent.toFormXObject([0, 0, width, height], resources),
-    off: offContent.toFormXObject([0, 0, width, height], new PdfDict()),
-  };
+  ];
 }
 
 /**
- * Generate appearance streams for a radio button.
+ * Generate the normal states of a checkbox or radio button.
  */
-export function generateRadioAppearance(
-  _ctx: ButtonAppearanceContext,
-  _field: RadioField,
+export function generateToggleAppearance(
   widget: WidgetAnnotation,
-  _value: string,
-): { selected: PdfStream; off: PdfStream } {
+  symbol: ButtonSymbol,
+): { on: PdfStream; off: PdfStream } {
   const { width, height } = widget;
-
   const mk = widget.getAppearanceCharacteristics();
-  const bs = widget.getBorderStyle();
-
-  const borderColor = mk?.borderColor;
-  const borderWidth = borderColor ? (bs?.width ?? 1) : 0;
-
-  const bgBorderOps = generateBackgroundAndBorder(
+  const borderWidth = mk?.borderColor ? Math.max(0, widget.getBorderStyle()?.width ?? 1) : 0;
+  const frame = generateBackgroundAndBorder(
     width,
     height,
     mk?.backgroundColor,
-    borderColor,
+    mk?.borderColor,
     borderWidth,
   );
 
-  const size = Math.min(width, height) * 0.6;
-  const fontSize = size;
-  const x = (width - size) / 2;
-  const y = (height - size) / 2 + size * 0.15;
+  const on = ContentStreamBuilder.from(frame);
+  const off = ContentStreamBuilder.from(frame);
 
-  const selectedContent = ContentStreamBuilder.from([
-    ...bgBorderOps,
-    pushGraphicsState(),
-    beginText(),
-    setFont("/ZaDb", fontSize),
-    setNonStrokingGray(0),
-    moveText(x, y),
-    showText(PdfString.fromString(ZAPF_CIRCLE)),
-    endText(),
-    popGraphicsState(),
-  ]);
+  if (symbol === "cross") {
+    on.add(...drawCross(widget, borderWidth));
+  } else {
+    const size = Math.min(width, height) * (symbol === "circle" ? 0.6 : 0.7);
+    // Center the square by its ZapfDingbats advance. Preserve the check and dot offsets.
+    const advance = symbol === "square" ? size * 0.761 : size;
+    const x = (width - advance) / 2;
+    const y = (height - size) / 2 + size * 0.15;
 
-  const centerX = width / 2;
-  const centerY = height / 2;
-  const radius = size / 2;
+    on.add(
+      pushGraphicsState(),
+      beginText(),
+      setFont("/ZaDb", size),
+      setNonStrokingGray(0),
+      moveText(x, y),
+      showText(PdfString.fromString(buttonCaptions[symbol])),
+      endText(),
+      popGraphicsState(),
+    );
 
-  const offContent = ContentStreamBuilder.from([
-    ...bgBorderOps,
-    pushGraphicsState(),
-    setStrokingGray(0),
-    ...drawCircle(centerX, centerY, radius),
-    stroke(),
-    popGraphicsState(),
-  ]);
+    if (symbol === "circle") {
+      off.add(
+        pushGraphicsState(),
+        setStrokingGray(0),
+        ...drawCircle(width / 2, height / 2, size / 2),
+        stroke(),
+        popGraphicsState(),
+      );
+    }
+  }
 
-  const resources = buildZapfDingbatsResources();
+  const resources = symbol === "cross" ? new PdfDict() : buildZapfDingbatsResources();
 
   return {
-    selected: selectedContent.toFormXObject([0, 0, width, height], resources),
-    off: offContent.toFormXObject([0, 0, width, height], new PdfDict()),
+    on: on.toFormXObject([0, 0, width, height], resources),
+    off: off.toFormXObject([0, 0, width, height], new PdfDict()),
   };
 }
 
