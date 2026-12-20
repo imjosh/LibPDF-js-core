@@ -779,20 +779,22 @@ describe("drawField", () => {
       const invalid = { ...rect, highlightMode: "none" } as const;
       const before = snapshot(pdf, text);
       // @ts-expect-error A predeclared options object must use an exact HighlightMode literal.
-      expect(() => page.drawField(text, invalid)).toThrow(error);
+      expect(() => page.drawField(text, invalid)).toThrow('got "none"');
       expect(snapshot(pdf, text)).toEqual(before);
       page.drawField(text, { ...rect, highlightMode: "Invert" });
 
       page.drawField(radio, { ...rect, option: "A" });
       const populated = snapshot(pdf, radio);
 
-      for (const highlightMode of ["none", "", "T", "toString", null, ["Push"]]) {
+      for (const highlightMode of ["none", "", "T", "toString", null, ["Push"], Symbol("Push")]) {
         // @ts-expect-error JavaScript callers can supply values outside HighlightMode.
         expect(() => page.drawField(radio, { ...rect, option: "B", highlightMode })).toThrow(error);
         expect(snapshot(pdf, radio)).toEqual(populated);
       }
 
-      page.drawField(radio, { ...rect, option: "B", highlightMode: "Push" });
+      const placement = { ...rect, option: "B", highlightMode: "Push" };
+      // @ts-expect-error The valid spelling widens to string on a mutable object.
+      page.drawField(radio, placement);
       expect(radio.getWidgets()).toHaveLength(2);
     });
 
@@ -803,9 +805,9 @@ describe("drawField", () => {
       const invalid = { ...rect, highlightMode: "none" } as const;
       const before = snapshot(pdf, radio);
 
-      // @ts-expect-error Both the choice and the mode are invalid.
+      // @ts-expect-error TypeScript rejects the mode. At runtime the radio choice error must come first.
       expect(() => page.drawField(radio, invalid)).toThrow("requires option parameter");
-      // @ts-expect-error Both the choice and the mode are invalid.
+      // @ts-expect-error TypeScript rejects the mode. At runtime the radio choice error must come first.
       expect(() => page.drawField(radio, { ...invalid, option: "B" })).toThrow("Invalid option");
       expect(snapshot(pdf, radio)).toEqual(before);
     });

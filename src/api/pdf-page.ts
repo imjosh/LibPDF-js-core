@@ -599,8 +599,7 @@ export class PDFPage {
    * For radio groups, the `option` parameter is required and specifies which
    * radio option this widget represents.
    *
-   * Earlier versions ignored `highlightMode` at runtime. A defined value now
-   * sets /H on this widget or throws before adding it.
+   * A defined highlight mode sets /H on this widget. Invalid modes throw before placement.
    *
    * @param field - The form field to draw
    * @param options - Position, size, radio choice and highlight mode for the new widget
@@ -726,7 +725,11 @@ export class PDFPage {
         typeof highlightMode !== "string" ||
         !Object.hasOwn(widgetHighlightNames, highlightMode)
       ) {
-        throw new TypeError('highlightMode must be "None", "Invert", "Outline" or "Push"');
+        const received =
+          typeof highlightMode === "string" ? JSON.stringify(highlightMode) : typeof highlightMode;
+        throw new TypeError(
+          `highlightMode must be "None", "Invert", "Outline" or "Push", got ${received}`,
+        );
       }
 
       widgetDict.set("H", PdfName.of(widgetHighlightNames[highlightMode]));
