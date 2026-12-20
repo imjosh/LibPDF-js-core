@@ -7,6 +7,7 @@ import { PdfNumber } from "#src/objects/pdf-number";
 import { PdfRef } from "#src/objects/pdf-ref";
 import { PdfStream } from "#src/objects/pdf-stream";
 import { PdfString } from "#src/objects/pdf-string";
+import { serializeObject } from "#src/writer/serializer";
 import { describe, expect, it, vi } from "vitest";
 
 import { encodeTextForFont } from "./appearance-utils";
@@ -180,6 +181,59 @@ describe("WinAnsi field appearances", () => {
 
     expect(encodeTextForFont("€", font)).toEqual(PdfString.fromString("€"));
     expect(resolver).toHaveBeenCalledTimes(1);
+  });
+
+  it("requires an explicit width for both the measured and written codes", () => {
+    const registry = new ObjectRegistry();
+    const ref = registry.register(descriptor());
+
+    for (const [first, last, text] of [
+      [32, 126, "€5"],
+      [32, 0x95, "•"],
+      [0x96, 0x9d, "•"],
+    ] as const) {
+      const dict = withWidths(ref);
+      const widths = Array.from({ length: last - first + 1 }, () => PdfNumber.of(350));
+
+      dict.set("FirstChar", PdfNumber.of(first));
+      dict.set("LastChar", PdfNumber.of(last));
+      dict.set("Widths", registry.register(new PdfArray(widths)));
+      expect(encodeTextForFont(text, parse(dict, registry))).toEqual(PdfString.fromString(text));
+    }
+
+    const dict = withWidths(ref);
+    dict.set("Widths", new PdfArray([]));
+    expect(encodeTextForFont("€", parse(dict, registry))).toEqual(PdfString.fromString("€"));
+  });
+
+  it("keeps literal escapes around WinAnsi bytes", () => {
+    const operand = encodeTextForFont("(€)\\b", parse(winAnsiFont()));
+
+    expect(String.fromCharCode(...serializeObject(operand))).toBe("(\\(\x80\\)\\\\b)");
+  });
+
+  it("decides separately for each comb cell", async () => {
+    const pdf = PDF.create();
+    const page = pdf.addPage();
+    const form = pdf.getOrCreateForm();
+    const field = form.createTextField("code", { comb: true, maxLength: 3 });
+    const fonts = PdfDict.of({ Helv: pdf.context.registry.register(winAnsiFont()) });
+
+    form
+      .acroForm()
+      .getDict()
+      .set("DR", PdfDict.of({ Font: fonts }));
+    field.getDict().set("DA", PdfString.fromString("/Helv 12 Tf 0 g"));
+    page.drawField(field, { x: 50, y: 500, width: 100, height: 24 });
+
+    const loaded = await PDF.load(await pdf.save());
+    const code = loaded.getForm()!.getTextField("code")!;
+    code.setValue("’\u00a0B");
+
+    const appearance = code.getWidgets()[0].getNormalAppearance()!;
+    const stream = String.fromCharCode(...appearance.getDecodedData());
+
+    expect(stream.match(/\S+ Tj/g)).toEqual(["(\x92) Tj", "<FEFF00A0> Tj", "(B) Tj"]);
   });
 
   it("writes the assigned bullet code only when it preserves the measured advance", () => {
