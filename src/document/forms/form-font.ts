@@ -16,6 +16,8 @@ import {
   getStandard14DefaultWidth,
   getStandard14GlyphWidth,
   isStandard14Font,
+  isWinAnsiStandard14,
+  STANDARD_14_FONTS,
 } from "#src/fonts/standard-14";
 import { parseToUnicode, type ToUnicodeMap } from "#src/fonts/to-unicode";
 import type { RefResolver } from "#src/helpers/types";
@@ -355,6 +357,56 @@ export function mapToStandardFont(name: string): string | null {
   return null;
 }
 
+// Track only fonts whose original dictionary establishes WinAnsi. The parsed
+// encoding alone can also come from a fallback or an encoding dictionary.
+const winAnsiAppearanceFonts = new WeakMap<ExistingFont, SimpleFont>();
+
+/**
+ * Encode one Tj operand only if every glyph agrees with the layout metrics.
+ */
+export function tryEncodeWinAnsiAppearance(
+  existing: ExistingFont,
+  text: string,
+): Uint8Array | null {
+  const font = winAnsiAppearanceFonts.get(existing);
+
+  if (!font) {
+    return null;
+  }
+
+  const encoding = font.getEncoding();
+  const bytes = new Uint8Array(text.length);
+  let index = 0;
+
+  for (const char of text) {
+    const unicode = char.codePointAt(0)!;
+    const code = encoding.getCode(unicode);
+    const glyph = unicodeToGlyphName(unicode);
+
+    // ISO 32000-2:2020, Annex D.2, Table D.2. WinAnsi uses space and hyphen
+    // at A0 and AD, where our metrics lookup uses nbspace and softhyphen.
+    if (code === undefined || code === 0xa0 || code === 0xad || !glyph) {
+      return null;
+    }
+
+    if (getStandard14GlyphWidth(font.baseFontName, glyph) === undefined) {
+      return null;
+    }
+
+    // Several unassigned codes map to bullet. Layout uses the reverse
+    // mapping, which can have a different explicit width from bullet at 95.
+    const drawnCode = glyph === "bullet" ? 0x95 : code;
+
+    if (drawnCode !== code && font.getWidth(drawnCode) !== font.getWidth(code)) {
+      return null;
+    }
+
+    bytes[index++] = drawnCode;
+  }
+
+  return bytes;
+}
+
 /**
  * Parse an existing font from the PDF's resources.
  *
@@ -368,7 +420,6 @@ export function parseExistingFont(
   registry: ObjectRegistry,
 ): ExistingFont {
   let ref: PdfRef | null = null;
-  let simpleFont: SimpleFont | null = null;
   let cidFont: CIDFont | null = null;
   let isCIDFont = false;
 
@@ -407,7 +458,18 @@ export function parseExistingFont(
       } else {
         // Parse as SimpleFont for accurate metrics
         try {
-          simpleFont = parseSimpleFont(resolved, { resolver });
+          const simpleFont = parseSimpleFont(resolved, { resolver });
+          const existing = new ExistingFont(name, ref, simpleFont);
+
+          if (
+            encoding === "WinAnsiEncoding" &&
+            resolved.type === "dict" &&
+            isUnembeddedLatinFont(simpleFont, resolved, registry)
+          ) {
+            winAnsiAppearanceFonts.set(existing, simpleFont);
+          }
+
+          return existing;
         } catch {
           // Ignore parsing errors for existing fonts
         }
@@ -415,7 +477,40 @@ export function parseExistingFont(
     }
   }
 
-  return new ExistingFont(name, ref, simpleFont, isCIDFont, cidFont);
+  return new ExistingFont(name, ref, null, isCIDFont, cidFont);
+}
+
+function isUnembeddedLatinFont(font: SimpleFont, dict: PdfDict, registry: ObjectRegistry): boolean {
+  const name = font.baseFontName;
+
+  if (
+    font.subtype !== "Type1" ||
+    !STANDARD_14_FONTS.some(face => face === name) ||
+    !isWinAnsiStandard14(name)
+  ) {
+    return false;
+  }
+
+  if (!dict.has("FontDescriptor")) {
+    return true;
+  }
+
+  // A failed program parse doesn't establish that a font is unembedded.
+  // Check the descriptor already resolved by parseSimpleFont.
+  const descriptor = font.descriptor;
+  const raw = dict.getDict("FontDescriptor", ref => registry.getObject(ref));
+
+  return (
+    raw?.getName("Type")?.value === "FontDescriptor" &&
+    descriptor !== null &&
+    descriptor.fontName === name &&
+    Number.isInteger(descriptor.flags) &&
+    descriptor.isNonSymbolic &&
+    !descriptor.isSymbolic &&
+    !raw.has("FontFile") &&
+    !raw.has("FontFile2") &&
+    !raw.has("FontFile3")
+  );
 }
 
 /**
