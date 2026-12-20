@@ -407,19 +407,41 @@ Create a new checkbox field.
 **CheckboxSymbol**: `"check"` | `"cross"` | `"square"`
 
 ```typescript
-const agree = form.createCheckbox("agree", {
-  onValue: "Yes",
-  symbol: "check",
-  defaultChecked: true,
-});
+import { grayscale } from "@libpdf/core";
 
-page.drawField(agree, {
-  x: 100,
-  y: 650,
-  width: 18,
-  height: 18,
+const copy = form.createCheckbox("sendCopy", {
+  onValue: "Send",
+  borderColor: grayscale(0),
 });
+page.drawField(copy, { x: 72, y: 640, width: 12, height: 12 });
+page.drawText("Send a copy", { x: 88, y: 641, size: 10 });
+copy.check();
+// copy.getValue() now returns "Send".
 ```
+
+Draw the same field more than once to show copies that check and uncheck together.
+Each copy uses the same name for its checked appearance. By default the field starts
+at `"Off"` with no reset value. Set `defaultChecked: true` to use `onValue` for both
+the initial value and the reset value.
+
+Before the first draw, `getOnValue()` returns the name you chose, but
+`getOnValues()` is empty. You can call `uncheck()` or `setValue("Off")`.
+Calling `check()` or setting a checked value throws until you draw a copy.
+
+If you call `form.reloadFields()` or reopen the PDF before drawing, LibPDF uses
+the current checked value as the name. An unchecked field loses its custom name
+and falls back to `"Yes"`, even if it has a reset value.
+
+If you edit the PDF appearance dictionaries, the first usable on-state name in
+widget order takes precedence for `getOnValue()`, `check()` and the next draw.
+Drawing another copy leaves existing appearances intact.
+
+<Callout type="warn">
+  Earlier versions could draw a working `"Yes"` checkbox even when you supplied another name.
+  Widgets now use your custom name. An empty string, the exact name `"Off"`, a NUL character or an
+  unpaired Unicode surrogate causes `createCheckbox()` to throw a `TypeError`. To keep the default
+  checked value, omit the option as in `form.createCheckbox("consent")`.
+</Callout>
 
 ---
 

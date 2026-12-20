@@ -1,18 +1,35 @@
 /**
  * Checkbox field (single or group).
  *
- * PDF Reference: Section 12.7.4.2 "Button Fields"
+ * ISO 32000-2:2020 (Errata Collection 3), §12.7.5.2.3 and §12.5.5, Table 170.
  */
 
+import type { ObjectRegistry } from "#src/document/object-registry";
+import type { PdfDict } from "#src/objects/pdf-dict";
 import { PdfName } from "#src/objects/pdf-name";
+import type { PdfRef } from "#src/objects/pdf-ref";
 
 import { TerminalField } from "./base";
+import type { AcroFormLike } from "./types";
 
 /**
  * Checkbox field (single or group).
  */
 export class CheckboxField extends TerminalField {
   readonly type = "checkbox" as const;
+  private fallbackOnValue?: string;
+
+  constructor(
+    dict: PdfDict,
+    ref: PdfRef | null,
+    registry: ObjectRegistry,
+    acroForm: AcroFormLike,
+    name: string,
+    onValue?: string,
+  ) {
+    super(dict, ref, registry, acroForm, name);
+    this.fallbackOnValue = onValue;
+  }
 
   /**
    * Whether this checkbox is part of a group.
@@ -44,10 +61,26 @@ export class CheckboxField extends TerminalField {
   }
 
   /**
-   * Get the primary "on" value (for single checkboxes).
+   * Get the first on-state name from the widgets, including any edits.
+   * Before drawing, use the creation name or a reloaded field's non-off value.
    */
   getOnValue(): string {
-    return this.getOnValues()[0] ?? "Yes";
+    const onValue = this.getOnValues()[0];
+
+    if (onValue) {
+      return onValue;
+    }
+
+    // Keep /V across the first draw. The new widget is attached before it has /AP.
+    if (!this.fallbackOnValue && this.getWidgets().length === 0) {
+      const value = this.getValue();
+
+      if (value && value !== "Off") {
+        this.fallbackOnValue = value;
+      }
+    }
+
+    return this.fallbackOnValue ?? "Yes";
   }
 
   /**
@@ -74,7 +107,7 @@ export class CheckboxField extends TerminalField {
   }
 
   /**
-   * Check the checkbox (sets to the on-value).
+   * Check the checkbox using its first widget on-value. Draw a widget first.
    */
   check(): void {
     this.setValue(this.getOnValue());
@@ -90,8 +123,7 @@ export class CheckboxField extends TerminalField {
   /**
    * Set the checkbox value.
    *
-   * This method is async because it regenerates the field's appearance
-   * stream after setting the value.
+   * Before drawing the first widget, only "Off" is valid.
    *
    * @param value "Off" or one of the on-values
    * @throws {Error} if field is read-only or value is invalid
