@@ -1,17 +1,22 @@
+import { FontDescriptor, FontFlags } from "#src/fonts/font-descriptor";
+import { parseSimpleFont, SimpleFont } from "#src/fonts/simple-font";
+import { getStandard14GlyphWidth } from "#src/fonts/standard-14";
+import { helveticaDifferences, type1Font } from "#src/fonts/test-helpers";
 import { PdfArray } from "#src/objects/pdf-array";
+import { PdfDict } from "#src/objects/pdf-dict";
 import { PdfName } from "#src/objects/pdf-name";
+import { PdfNull } from "#src/objects/pdf-null";
 import { PdfNumber } from "#src/objects/pdf-number";
+import { PdfRef } from "#src/objects/pdf-ref";
+import { PdfStream } from "#src/objects/pdf-stream";
+import { loadFixture } from "#src/test-utils";
 import { describe, expect, it } from "vitest";
 
 import { DifferencesEncoding } from "./encodings/differences";
 import { WinAnsiEncoding } from "./encodings/win-ansi";
-import { FontDescriptor } from "./font-descriptor";
-import { parseSimpleFont, SimpleFont } from "./simple-font";
-import { getStandard14GlyphWidth } from "./standard-14";
-import { acrobatDifferences, type1Font } from "./test-helpers";
 import { ToUnicodeMap } from "./to-unicode";
 
-// ISO 32000-2, Table D.2, STD column, with the starting codes in decimal.
+// ISO 32000-2 §D.2, Table D.2, STD column, with the starting codes in decimal.
 const standardEncoding = {
   32: "space exclam quotedbl numbersign dollar percent ampersand quoteright",
   40: "parenleft parenright asterisk plus comma hyphen period slash",
@@ -50,7 +55,7 @@ function glyphNames(ranges: Record<number, string>): Map<number, string> {
   return names;
 }
 
-function expectWidths(font: SimpleFont, names: Map<number, string>) {
+function expectWidths(font: SimpleFont, names: Map<number, string>): void {
   for (const [code, name] of names) {
     const width = getStandard14GlyphWidth(font.baseFontName, name);
 
@@ -178,22 +183,20 @@ describe("SimpleFont", () => {
   });
 
   describe("parsed Standard 14 fonts", () => {
-    const helvetica = parseSimpleFont(type1Font("Helvetica", acrobatDifferences));
+    const helvetica = parseSimpleFont(type1Font("Helvetica", helveticaDifferences));
     const dingbats = parseSimpleFont(type1Font("ZapfDingbats"));
-    const symbol = parseSimpleFont(type1Font("Symbol"));
 
     it.each([
       ["Lslash", helvetica, 149, 556],
       ["a19", dingbats, 51, 755],
       ["a20", dingbats, 52, 846],
-      ["arrowright", symbol, 174, 987],
       ["a161", dingbats, 213, 838],
     ] as const)("measures %s", (name, font, code, width) => {
       expect(font.getWidth(code), name).toBe(width);
     });
 
     it("uses the ZapfDingbats built-in encoding for all 202 codes", () => {
-      // ISO 32000-2, Table D.6, with the starting codes in decimal.
+      // ISO 32000-2 §D.6, Table D.6, with the starting codes in decimal.
       const names = glyphNames({
         32: "space a1 a2 a202 a3 a4 a5 a119 a118 a117 a11 a12 a13 a14 a15 a16",
         48: "a105 a17 a18 a19 a20 a21 a22 a23 a24 a25 a26 a27 a28 a6 a7 a8",
@@ -215,11 +218,11 @@ describe("SimpleFont", () => {
       expectWidths(dingbats, names);
     });
 
-    it("measures all 229 named codes in Acrobat's Helvetica encoding", () => {
+    it("measures all 229 named codes in Helvetica with Differences", () => {
       const names = glyphNames(standardEncoding);
       let code = 0;
 
-      for (const item of acrobatDifferences) {
+      for (const item of helveticaDifferences) {
         if (typeof item === "number") {
           code = item;
         } else {
@@ -227,29 +230,163 @@ describe("SimpleFont", () => {
         }
       }
 
-      // Leave 127, 159 and 173 (.notdef) out of checks on the implicit base.
+      // The .notdef replacement has no metric.
       names.delete(173);
 
       expect(names.size).toBe(229);
       expectWidths(helvetica, names);
     });
 
-    it("distinguishes Symbol glyphs that share a Unicode value", () => {
-      expectWidths(
-        symbol,
-        glyphNames({
-          109: "mu",
-          174: "arrowright",
-          212: "trademarkserif",
-          228: "trademarksans",
-        }),
-      );
+    function expectFallbackWidths(font: SimpleFont): void {
+      // A font constructed with the same encoding has no parsed metrics base.
+      const fallback = new SimpleFont({
+        subtype: font.subtype,
+        baseFontName: font.baseFontName,
+        encoding: font.getEncoding(),
+      });
+
+      for (let code = 0; code < 256; code++) {
+        expect(font.getWidth(code), `code ${code}`).toBe(fallback.getWidth(code));
+      }
+    }
+
+    function winAnsiHelvetica(name = "Helvetica"): PdfDict {
+      const dict = type1Font(name, [65, "Lslash"]);
+      dict.getDict("Encoding")!.set("BaseEncoding", PdfName.of("WinAnsiEncoding"));
+
+      return dict;
+    }
+
+    it("keeps Symbol fallback widths with and without Differences", () => {
+      const symbol = parseSimpleFont(type1Font("Symbol"));
+      const modified = parseSimpleFont(type1Font("Symbol", [65, "trademarkserif"]));
+
+      for (const code of [109, 174, 212, 228]) {
+        expect(symbol.getWidth(code), `Symbol ${code}`).toBe(250);
+        expect(modified.getWidth(code), `Symbol with Differences ${code}`).toBe(250);
+      }
+
+      expect(modified.getWidth(65)).toBe(250);
+      expectFallbackWidths(symbol);
+      expectFallbackWidths(modified);
     });
 
-    it("uses a Differences name even when it has no Unicode mapping", () => {
-      const font = parseSimpleFont(type1Font("Symbol", [65, "trademarkserif"]));
+    it("keeps the fallback width for a subset with a nonsymbolic descriptor", () => {
+      const dict = winAnsiHelvetica("ABCDEF+Helvetica");
+      dict.set("FontDescriptor", PdfDict.of({ Flags: PdfNumber.of(FontFlags.NONSYMBOLIC) }));
 
-      expect(font.getWidth(65)).toBe(890);
+      expectFallbackWidths(parseSimpleFont(dict));
+    });
+
+    it.each(["TrueType", "Type3", "MMType1"])("keeps %s fallback widths", subtype => {
+      const dict = winAnsiHelvetica();
+      dict.set("Subtype", PdfName.of(subtype));
+
+      expectFallbackWidths(parseSimpleFont(dict));
+    });
+
+    it("keeps fallback widths when a substitute program uses a standard name", async () => {
+      const bytes = await loadFixture("fonts", "ttf/LiberationSans-Regular.ttf");
+      const dict = winAnsiHelvetica();
+      dict.set("FontDescriptor", PdfDict.of({ FontFile2: new PdfStream(undefined, bytes) }));
+
+      const font = parseSimpleFont(dict);
+
+      expect(font.hasEmbeddedProgram).toBe(true);
+      expectFallbackWidths(font);
+    });
+
+    it.each([
+      ["unresolved descriptor", PdfRef.of(10, 0)],
+      ["empty FontFile", PdfDict.of({ FontFile: new PdfStream() })],
+      ["unresolved FontFile2", PdfDict.of({ FontFile2: PdfRef.of(11, 0) })],
+      ["empty FontFile3", PdfDict.of({ FontFile3: new PdfStream() })],
+    ] as const)("keeps fallback widths for an %s", (_, descriptor) => {
+      const dict = winAnsiHelvetica();
+      dict.set("FontDescriptor", descriptor);
+
+      expectFallbackWidths(parseSimpleFont(dict));
+    });
+
+    it("uses the built-in ZapfDingbats widths outside Differences", () => {
+      const font = parseSimpleFont(type1Font("ZapfDingbats", [65, "a19"]));
+
+      expect(font.getWidth(65)).toBe(755);
+      expect(font.getWidth(51)).toBe(755);
+      expect(font.getWidth(52)).toBe(846);
+      expect(font.getWidth(213)).toBe(838);
+    });
+
+    it("uses built-in ZapfDingbats widths with empty or absent Differences", () => {
+      const dict = type1Font("ZapfDingbats", []);
+
+      expect(parseSimpleFont(dict).getWidth(51)).toBe(755);
+
+      dict.set("Encoding", new PdfDict());
+      expect(parseSimpleFont(dict).getWidth(51)).toBe(755);
+    });
+
+    it("keeps untouched widths when the encoding has no explicit WinAnsi base", () => {
+      const dict = type1Font("Helvetica");
+
+      expect(parseSimpleFont(dict).getWidth(232)).toBe(278);
+
+      for (const encoding of [
+        new PdfDict(),
+        PdfName.of("Unknown"),
+        PdfNumber.of(0),
+        PdfDict.of({ BaseEncoding: PdfName.of("Unknown") }),
+      ]) {
+        dict.set("Encoding", encoding);
+
+        const font = parseSimpleFont(dict);
+
+        expect(font.getWidth(131)).toBe(278);
+        expect(font.getWidth(140)).toBe(278);
+      }
+    });
+
+    it("treats null dictionary entries as absent when measuring ZapfDingbats", () => {
+      for (const [key, value] of [
+        ["Encoding", PdfNull.instance],
+        ["Encoding", PdfDict.of({ BaseEncoding: PdfNull.instance })],
+        ["Encoding", PdfDict.of({ Differences: PdfNull.instance })],
+        ["FontDescriptor", PdfNull.instance],
+        ["FontDescriptor", PdfDict.of({ FontFile: PdfNull.instance })],
+      ] as const) {
+        const dict = type1Font("ZapfDingbats");
+        dict.set(key, value);
+
+        expect(parseSimpleFont(dict).getWidth(51)).toBe(755);
+      }
+    });
+
+    it("keeps fallback widths for unresolved ZapfDingbats encoding entries", () => {
+      const dict = type1Font("ZapfDingbats");
+      const missing = PdfRef.of(12, 0);
+
+      for (const encoding of [
+        missing,
+        PdfDict.of({ BaseEncoding: missing }),
+        PdfDict.of({ Differences: missing }),
+      ]) {
+        dict.set("Encoding", encoding);
+
+        const font = parseSimpleFont(dict, { resolver: () => null });
+
+        expect(font.getWidth(51)).toBe(278);
+      }
+    });
+
+    it("keeps fallback widths if parsing skips a Differences entry", () => {
+      const dict = type1Font("ZapfDingbats");
+      const differences = PdfArray.of(PdfNumber.of(65), PdfRef.of(12, 0), PdfName.of("a19"));
+      dict.set("Encoding", PdfDict.of({ Differences: differences }));
+
+      const font = parseSimpleFont(dict, { resolver: () => PdfName.of("a20") });
+
+      expect(font.getWidth(65)).toBe(278);
+      expect(font.getWidth(51)).toBe(278);
     });
 
     it("prefers explicit widths, including zero, over built-in metrics", () => {
@@ -264,7 +401,7 @@ describe("SimpleFont", () => {
       expect(font.getWidth(52)).toBe(0);
     });
 
-    it("keeps printable WinAnsi ASCII widths in Helvetica and Courier", () => {
+    it("keeps printable WinAnsi ASCII widths in Helvetica", () => {
       const names = glyphNames(standardEncoding);
       names.set(39, "quotesingle");
       names.set(96, "grave");
@@ -272,30 +409,73 @@ describe("SimpleFont", () => {
       const dict = type1Font("Helvetica");
       dict.set("Encoding", PdfName.of("WinAnsiEncoding"));
       const font = parseSimpleFont(dict);
-      const courier = parseSimpleFont(type1Font("Courier"));
 
       for (let code = 32; code <= 126; code++) {
         const width = getStandard14GlyphWidth("Helvetica", names.get(code)!);
 
         expect(font.getWidth(code), `Helvetica ${code}`).toBe(width);
+      }
+    });
+
+    it("keeps Courier monospaced across printable ASCII", () => {
+      const dict = type1Font("Courier");
+      dict.set("Encoding", PdfName.of("WinAnsiEncoding"));
+      const courier = parseSimpleFont(dict);
+
+      for (let code = 32; code <= 126; code++) {
         expect(courier.getWidth(code), `Courier ${code}`).toBe(600);
       }
     });
 
-    it("uses the explicit base encoding for codes outside Differences", () => {
-      const dict = type1Font("Helvetica", [65, "W"]);
-      dict.getDict("Encoding")!.set("BaseEncoding", PdfName.of("StandardEncoding"));
+    it("only supplies florin and OE widths for explicit WinAnsi", () => {
+      const dict = type1Font("Helvetica");
+      dict.set("Encoding", PdfName.of("WinAnsiEncoding"));
 
-      const names = glyphNames(standardEncoding);
-      names.set(65, "W");
+      const winAnsi = parseSimpleFont(dict);
 
-      expectWidths(parseSimpleFont(dict), names);
+      expect(winAnsi.getWidth(131)).toBe(556);
+      expect(winAnsi.getWidth(140)).toBe(1000);
+
+      for (const code of [136, 138, 142, 152, 154, 156, 158, 159]) {
+        expect(winAnsi.getWidth(code), `WinAnsi ${code}`).toBe(278);
+      }
+
+      dict.set("Encoding", PdfName.of("MacRomanEncoding"));
+
+      const macRoman = parseSimpleFont(dict);
+
+      expect(macRoman.getWidth(196)).toBe(278);
+      expect(macRoman.getWidth(206)).toBe(278);
     });
 
-    it("uses the default width when a replacement glyph has no metric", () => {
-      const font = parseSimpleFont(type1Font("Helvetica", [65, ".notdef"]));
+    it("uses WinAnsi glyphs outside the replaced code", () => {
+      const font = parseSimpleFont(winAnsiHelvetica());
 
-      expect(font.getWidth(65)).toBe(278);
+      expect(font.getWidth(65)).toBe(556);
+      expect(font.getWidth(131)).toBe(556);
+      expect(font.getWidth(140)).toBe(1000);
+      expect(font.getWidth(173)).toBe(278);
+    });
+
+    it("uses a replacement name even if it has no Unicode mapping", () => {
+      const font = parseSimpleFont(type1Font("Helvetica", [65, "scommaaccent"]));
+
+      expect(font.getWidth(65)).toBe(500);
+    });
+
+    it.each([".notdef", "UnknownGlyph", "uni00E9", "constructor"])(
+      "masks the original glyph with /%s",
+      name => {
+        const font = parseSimpleFont(type1Font("Helvetica", [65, name]));
+
+        expect(font.getWidth(65)).toBe(278);
+      },
+    );
+
+    it("keeps the implicit Helvetica widths and the .notdef mask", () => {
+      expect(helvetica.getWidth(127)).toBe(350);
+      expect(helvetica.getWidth(159)).toBe(278);
+      expect(helvetica.getWidth(173)).toBe(278);
     });
   });
 

@@ -18,16 +18,12 @@ import { glyphToUnicode } from "./glyph-list.ts";
  */
 export class DifferencesEncoding implements FontEncoding {
   readonly name: string;
-  readonly glyphNames: ReadonlyMap<number, string>;
+  private readonly glyphNames: ReadonlyMap<number, string>;
   private readonly base: FontEncoding;
   private readonly differences: Map<number, number>; // code -> Unicode
   private readonly reverseDifferences: Map<number, number>; // Unicode -> code
 
-  constructor(
-    base: FontEncoding,
-    differences: Map<number, string>,
-    readonly hasImplicitBase = false,
-  ) {
+  constructor(base: FontEncoding, differences: Map<number, string>) {
     this.name = `${base.name}+Differences`;
     this.glyphNames = new Map(differences);
     this.base = base;
@@ -42,6 +38,10 @@ export class DifferencesEncoding implements FontEncoding {
         this.reverseDifferences.set(unicode, code);
       }
     }
+  }
+
+  getOverrideGlyphName(code: number): string | undefined {
+    return this.glyphNames.get(code);
   }
 
   encode(text: string): number[] {

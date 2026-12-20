@@ -3,9 +3,9 @@ import { PdfDict } from "#src/objects/pdf-dict";
 import { PdfName } from "#src/objects/pdf-name";
 import { PdfNumber } from "#src/objects/pdf-number";
 
-// Acrobat 2024's default Helvetica form resource has no /BaseEncoding.
+// Helvetica form resource with /Differences and no /BaseEncoding.
 // prettier-ignore
-export const acrobatDifferences = [
+export const helveticaDifferences = [
   24, "breve", "caron", "circumflex", "dotaccent", "hungarumlaut", "ogonek", "ring", "tilde",
   39, "quotesingle",
   96, "grave",
