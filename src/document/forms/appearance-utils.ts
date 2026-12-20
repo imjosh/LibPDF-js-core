@@ -313,14 +313,10 @@ export function extractAppearanceStyle(stream: PdfStream): ExtractedAppearanceSt
 
 /**
  * Resolve the first font candidate that can be used for the given appearance text.
- *
- * When no candidate can draw the text, returns `lastResort`: Helvetica under
- * /Helv, drawn with its standard metrics.
  */
 export function chooseAppearanceFont(
   text: string,
   candidates: Iterable<FormFont | null | undefined>,
-  lastResort: ExistingFont,
 ): FormFont {
   for (const candidate of candidates) {
     if (!candidate) {
@@ -346,7 +342,7 @@ export function chooseAppearanceFont(
     return candidate;
   }
 
-  return lastResort;
+  return new ExistingFont("Helv", null, null);
 }
 
 /**
@@ -386,19 +382,13 @@ export function resolveAppearanceFont(
     candidates.push(daFont);
   }
 
-  // A ZapfDingbats font draws symbols in place of letters, so it draws text
-  // only when the field names it above.
   for (const availableFont of acroForm.getAvailableFonts()) {
-    if (!candidates.includes(availableFont) && !availableFont.isZapfDingbats()) {
+    if (!candidates.includes(availableFont)) {
       candidates.push(availableFont);
     }
   }
 
-  // The last resort keeps its standard metrics and operands, and shares the
-  // form's Helvetica object when /DR has one.
-  const lastResort = new ExistingFont("Helv", acroForm.getStandardFontRef("/Helv"));
-
-  return chooseAppearanceFont(text, candidates, lastResort);
+  return chooseAppearanceFont(text, candidates);
 }
 
 /** Extract numeric value from a content token operand. */
@@ -575,6 +565,25 @@ export function drawCircle(cx: number, cy: number, r: number): Operator[] {
     curveTo(cx + r * k, cy - r, cx + r, cy - r * k, cx + r, cy),
     closePath(),
   ];
+}
+
+/**
+ * Build resources dict with ZapfDingbats.
+ */
+export function buildZapfDingbatsResources(): PdfDict {
+  const fontDict = new PdfDict();
+
+  fontDict.set("Type", PdfName.of("Font"));
+  fontDict.set("Subtype", PdfName.of("Type1"));
+  fontDict.set("BaseFont", PdfName.of("ZapfDingbats"));
+
+  const fonts = new PdfDict();
+  fonts.set("ZaDb", fontDict);
+
+  const resources = new PdfDict();
+  resources.set("Font", fonts);
+
+  return resources;
 }
 
 /**

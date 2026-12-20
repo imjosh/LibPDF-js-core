@@ -13,7 +13,6 @@ import { EmbeddedFont } from "#src/fonts/embedded-font";
 import { parseSimpleFont, type SimpleFont } from "#src/fonts/simple-font";
 import {
   FONT_BASIC_METRICS,
-  getBaseFontName,
   getStandard14DefaultWidth,
   getStandard14GlyphWidth,
   isStandard14Font,
@@ -61,42 +60,21 @@ export class ExistingFont {
   /** Standard 14 font name if this maps to one (e.g., "Helvetica" for "Helv") */
   private readonly standardFontName: string | null;
 
-  /** The /BaseFont of the font object behind `ref`, when there is one */
-  private readonly baseFontName: string | null;
-
   constructor(
     name: string,
     ref: PdfRef | null,
     simpleFont: SimpleFont | null = null,
     isCIDFont = false,
     cidFont: CIDFont | null = null,
-    baseFontName: string | null = null,
   ) {
     this.name = name;
     this.ref = ref;
     this.simpleFont = simpleFont;
     this.isCIDFont = isCIDFont;
     this.cidFont = cidFont;
-    this.baseFontName = baseFontName;
 
     // Map common form font names to Standard 14 fonts
     this.standardFontName = mapToStandardFont(name);
-  }
-
-  /**
-   * Whether this is the ZapfDingbats symbol font, judged by the /BaseFont of
-   * the font object behind `ref` without a subset prefix. A font with no
-   * reference is judged by its resource name, since appearances write the
-   * standard font that name stands for.
-   */
-  isZapfDingbats(): boolean {
-    if (this.isCIDFont) {
-      return false;
-    }
-
-    const fontName = this.baseFontName ?? this.standardFontName;
-
-    return fontName !== null && getBaseFontName(fontName) === "ZapfDingbats";
   }
 
   /**
@@ -426,7 +404,7 @@ export function parseExistingFont(
           // Ignore parsing errors — we can still use the font
           // with approximate metrics
         }
-      } else if (!isBareDefaultFont(name, resolved, resolver)) {
+      } else {
         // Parse as SimpleFont for accurate metrics
         try {
           simpleFont = parseSimpleFont(resolved, { resolver });
@@ -437,46 +415,7 @@ export function parseExistingFont(
     }
   }
 
-  // An appearance shares the font object behind a reference, so its own
-  // /BaseFont says what the font is, whatever its resource name.
-  const fontDict = ref ? registry.resolve(ref) : null;
-  const baseFontName =
-    fontDict instanceof PdfDict
-      ? (fontDict.getName("BaseFont", r => registry.resolve(r))?.value ?? null)
-      : null;
-
-  return new ExistingFont(name, ref, simpleFont, isCIDFont, cidFont, baseFontName);
-}
-
-/** The default form fonts, by the resource name a form's /DR gives each. */
-const DEFAULT_FONTS: Record<string, string> = {
-  Helv: "Helvetica",
-  ZaDb: "ZapfDingbats",
-};
-
-/**
- * Whether a font object is the default /Helv or /ZaDb in its bare form: a
- * Type 1 font dictionary with only /Type, /Subtype and /BaseFont, naming the
- * standard font its resource name stands for.
- *
- * Such a font is read by its name, the same as the direct dictionary a form
- * has written for it, so moving it to an indirect object keeps the text it
- * accepts and its metrics.
- */
-function isBareDefaultFont(name: string, font: PdfDict, resolver: RefResolver): boolean {
-  const baseFont = DEFAULT_FONTS[name.startsWith("/") ? name.slice(1) : name];
-
-  // Only the three entries checked below; any other entry, such as
-  // /Encoding or /Widths, is read from the font object.
-  if (!baseFont || font.size !== 3) {
-    return false;
-  }
-
-  return (
-    font.getName("Type", resolver)?.value === "Font" &&
-    font.getName("Subtype", resolver)?.value === "Type1" &&
-    font.getName("BaseFont", resolver)?.value === baseFont
-  );
+  return new ExistingFont(name, ref, simpleFont, isCIDFont, cidFont);
 }
 
 /**
