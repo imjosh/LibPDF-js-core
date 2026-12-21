@@ -85,6 +85,7 @@ export const DIGIT_9 = 0x39;
 
 export const CHAR_LOWER_A = 0x61;
 export const CHAR_LOWER_F = 0x66;
+export const CHAR_LOWER_R = 0x72;
 export const CHAR_LOWER_Z = 0x7a;
 export const CHAR_UPPER_A = 0x41;
 export const CHAR_UPPER_F = 0x46;

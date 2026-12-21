@@ -2,7 +2,7 @@ import { PdfDict } from "#src/objects/pdf-dict";
 import { PdfName } from "#src/objects/pdf-name";
 import { PdfNumber } from "#src/objects/pdf-number";
 import { PdfString } from "#src/objects/pdf-string";
-import { loadFixture, saveTestOutput } from "#src/test-utils";
+import { loadFixture, saveTestOutput, stringToBytes } from "#src/test-utils";
 import { describe, expect, it } from "vitest";
 
 import { PDF } from "./pdf";
@@ -1750,6 +1750,49 @@ describe("PDF", () => {
 
         expect(pdf.getTitle()).toBe("Modified Title");
         expect(pdf.getAuthor()).toBe("New Author");
+      });
+    });
+
+    describe("carriage returns in literal strings", () => {
+      it.each([
+        ["CR", "a\rb"],
+        ["CRLF", "a\r\nb"],
+      ])("keeps %s in the title through save and load", async (_ending, title) => {
+        const pdf = PDF.create();
+
+        pdf.setTitle(title);
+        pdf.addPage();
+
+        const saved = await pdf.save();
+        const loaded = await PDF.load(saved);
+
+        expect(loaded.getTitle()).toBe(title);
+      });
+
+      it("keeps a loaded \\r escape when the string is written again", async () => {
+        const pdf = PDF.create();
+
+        pdf.setTitle("XXXX");
+        pdf.addPage();
+
+        const saved = await pdf.save();
+        const text = String.fromCharCode(...saved);
+
+        expect(text.split("(XXXX)")).toHaveLength(2);
+
+        // Same byte length, so the cross-reference offsets stay valid.
+        const edited = stringToBytes(text.replace("(XXXX)", "(a\\rb)"));
+        const loaded = await PDF.load(edited);
+
+        expect(loaded.getTitle()).toBe("a\rb");
+
+        // Without an edit, save() would return the original bytes.
+        loaded.setAuthor("Someone");
+
+        const reloaded = await PDF.load(await loaded.save());
+
+        expect(reloaded.getAuthor()).toBe("Someone");
+        expect(reloaded.getTitle()).toBe("a\rb");
       });
     });
 
