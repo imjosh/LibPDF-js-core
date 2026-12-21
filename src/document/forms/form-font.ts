@@ -192,7 +192,10 @@ export class ExistingFont {
     return codes;
   }
 
-  /** Use the emitted face for direct resources, which are rebuilt from the alias. */
+  /**
+   * Use the emitted face for direct resources, which are rebuilt from the alias.
+   * @internal
+   */
   get isZapfDingbats(): boolean {
     const name = this.simpleFont?.baseFontName ?? (this.ref ? null : this.standardFontName);
 
@@ -202,6 +205,7 @@ export class ExistingFont {
   /**
    * A font that already worked may rely on recovery. Only switch to a new
    * resource when both the reference and its text coverage are known.
+   * @internal
    */
   canReplaceAppearanceFont(codes: Uint8Array | null): boolean {
     if (this.recovered) {
@@ -211,7 +215,10 @@ export class ExistingFont {
     return this.isCIDFont || codes !== null;
   }
 
-  /** Encode a whole operand, distinguishing missing glyphs from uncertain ones. */
+  /**
+   * Encode a whole operand, distinguishing missing glyphs from uncertain ones.
+   * @internal
+   */
   getAppearanceCodes(text: string): Uint8Array | "missing" | null {
     // Space is the only PDFDocEncoding byte that draws the same character
     // in a direct resource rebuilt with the built-in ZapfDingbats encoding.

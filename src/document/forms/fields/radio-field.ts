@@ -4,10 +4,10 @@
  * PDF Reference: Section 12.7.4.2 "Button Fields"
  */
 
+import type { WidgetAnnotation } from "#src/document/forms/widget-annotation";
 import { PdfName } from "#src/objects/pdf-name";
 import { PdfString } from "#src/objects/pdf-string";
 
-import type { WidgetAnnotation } from "../widget-annotation";
 import { TerminalField } from "./base";
 import { FieldFlags } from "./types";
 

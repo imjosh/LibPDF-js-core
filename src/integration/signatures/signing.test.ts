@@ -6,7 +6,7 @@
  */
 
 import { PDF } from "#src/api/pdf";
-import type { SignatureField } from "#src/document/forms/fields";
+import type { SignatureField } from "#src/document/forms/fields/other-fields";
 import { hexToBytes } from "#src/helpers/buffer";
 import { grayscale } from "#src/helpers/colors";
 import { PdfArray } from "#src/objects/pdf-array";
