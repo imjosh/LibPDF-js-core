@@ -1,4 +1,8 @@
-import type { TerminalField } from "#src/document/forms/fields";
+import type { TerminalField } from "#src/document/forms/fields/base";
+import type { RadioField } from "#src/document/forms/fields/radio-field";
+import { PdfArray } from "#src/objects/pdf-array";
+import { PdfNull } from "#src/objects/pdf-null";
+import { PdfString } from "#src/objects/pdf-string";
 import { loadFixture } from "#src/test-utils";
 import { describe, expect, it } from "vitest";
 
@@ -707,6 +711,230 @@ describe("drawField", () => {
     expect(widgets).toHaveLength(2);
   });
 
+  async function reloadRadio(pdf: PDF): Promise<{ loaded: PDF; radio: RadioField }> {
+    const loaded = await PDF.load(await pdf.save());
+
+    return { loaded, radio: loaded.getForm()!.getRadioGroup("pick")! };
+  }
+
+  it("pairs radio exports with widgets in draw order and keeps the selected state", async () => {
+    const pdf = PDF.create();
+    const page = pdf.addPage();
+    const group = pdf.getOrCreateForm().createRadioGroup("pick", {
+      options: ["one", "two"],
+      defaultValue: "one",
+    });
+
+    expect(group.getExportValues()).toEqual(["one", "two"]);
+    page.drawField(group, { x: 40, y: 700, width: 24, height: 24, option: "two" });
+    page.drawField(group, { x: 40, y: 670, width: 24, height: 24, option: "one" });
+
+    function checkSelection(radio: RadioField): void {
+      const widgets = radio.getWidgets();
+
+      expect(radio.acroField().getArray("Kids")).toHaveLength(2);
+      expect(widgets.map(w => w.getOnValue())).toEqual(["two", "one"]);
+      expect(radio.acroField().getArray("Opt")).toHaveLength(2);
+      expect(radio.getExportValues()).toEqual(["two", "one"]);
+      expect(radio.getValue()).toBe("one");
+      expect(widgets.map(w => w.appearanceState)).toEqual(["Off", "one"]);
+    }
+
+    checkSelection(group);
+    const { radio } = await reloadRadio(pdf);
+    checkSelection(radio);
+  });
+
+  it.each([
+    { first: ["one"], next: "two", expected: ["one", "two"] },
+    { first: ["two"], next: "one", expected: ["two", "one"] },
+    { first: ["one", "one"], next: "two", expected: ["one", "one", "two"] },
+  ])(
+    "keeps pending radio options after drawing $first and reloading",
+    async ({ first, next, expected }) => {
+      const pdf = PDF.create();
+      const page = pdf.addPage();
+      const group = pdf.getOrCreateForm().createRadioGroup("pick", { options: ["one", "two"] });
+
+      for (const [i, option] of first.entries()) {
+        page.drawField(group, { x: 40, y: 700 - i * 30, width: 24, height: 24, option });
+      }
+
+      expect(group.getExportValues()).toEqual(expected);
+
+      const { loaded, radio } = await reloadRadio(pdf);
+      expect(radio.getExportValues()).toEqual(expected);
+      loaded.getPage(0)!.drawField(radio, { x: 40, y: 640, width: 24, height: 24, option: next });
+      expect(radio.getExportValues()).toEqual(expected);
+
+      const { radio: complete } = await reloadRadio(loaded);
+      expect(complete.getExportValues()).toEqual(expected);
+      expect(complete.getWidgets().map(w => w.getOnValue())).toEqual(expected);
+    },
+  );
+
+  it.each([
+    { original: ["X", "X"], option: "X", expected: ["X", "X", "X"] },
+    { original: [null, "X"], option: "X", expected: [null, "X", "X"] },
+    { original: ["one"], option: "one", expected: ["one"] },
+    { original: ["a", "b", "c"], option: "a", expected: ["a", "b", "a", "c"] },
+    { original: ["a", "b", "c", "d", "e"], option: "e", expected: ["a", "b", "e", "c", "d"] },
+  ])(
+    "preserves existing widget positions when extending radio exports $original",
+    async ({ original, option, expected }) => {
+      const pdf = PDF.create();
+      const page = pdf.addPage();
+      const group = pdf.getOrCreateForm().createRadioGroup("pick", { options: ["A", "B"] });
+      page.drawField(group, { x: 40, y: 700, width: 24, height: 24, option: "A" });
+      page.drawField(group, { x: 40, y: 670, width: 24, height: 24, option: "B" });
+      const values = original.map(v => (v === null ? PdfNull.instance : PdfString.fromString(v)));
+      group.acroField().set("Opt", new PdfArray(values));
+
+      const { loaded, radio } = await reloadRadio(pdf);
+      loaded.getPage(0)!.drawField(radio, { x: 40, y: 640, width: 24, height: 24, option });
+
+      function checkPairs(field: RadioField): void {
+        const opt = field.acroField().getArray("Opt")!.toArray();
+
+        expect(opt.map(v => (v instanceof PdfString ? v.asString() : v))).toEqual(
+          expected.map(v => v ?? PdfNull.instance),
+        );
+        expect(field.getWidgets().map(w => w.getOnValue())).toEqual(["A", "B", option]);
+      }
+
+      checkPairs(radio);
+      const saved = await reloadRadio(loaded);
+      checkPairs(saved.radio);
+    },
+  );
+
+  it("extends a shared indirect radio export array only for the drawn field", async () => {
+    const pdf = PDF.create();
+    const page = pdf.addPage();
+    const form = pdf.getOrCreateForm();
+    const shared = pdf.register(PdfArray.of(PdfString.fromString("export")));
+
+    for (const name of ["pick", "other"]) {
+      const group = form.createRadioGroup(name, { options: ["A"] });
+      page.drawField(group, {
+        x: name === "pick" ? 40 : 80,
+        y: 700,
+        width: 24,
+        height: 24,
+        option: "A",
+      });
+      group.acroField().set("Opt", shared);
+    }
+
+    const bytes = await pdf.save();
+    const loaded = await PDF.load(bytes);
+    const radio = loaded.getForm()!.getRadioGroup("pick")!;
+    loaded.getPage(0)!.drawField(radio, { x: 40, y: 670, width: 24, height: 24, option: "A" });
+
+    function checkFields(doc: PDF): void {
+      const fields = doc.getForm()!;
+      const pick = fields.getRadioGroup("pick")!;
+      const other = fields.getRadioGroup("other")!;
+
+      expect(pick.getExportValues()).toEqual(["export", "A"]);
+      expect(pick.acroField().getRef("Opt")).toBeDefined();
+      expect(other.getExportValues()).toEqual(["export"]);
+      expect(() =>
+        doc.getPage(0)!.drawField(pick, { x: 40, y: 640, width: 24, height: 24, option: "export" }),
+      ).toThrow("Invalid option");
+    }
+
+    checkFields(loaded);
+    const incremental = await loaded.save({ incremental: true });
+    expect(incremental.subarray(0, bytes.length)).toEqual(bytes);
+    checkFields(await PDF.load(incremental));
+  });
+
+  it("moves a pending indirect export without duplicating it", async () => {
+    const pdf = PDF.create();
+    const page = pdf.addPage();
+    const group = pdf.getOrCreateForm().createRadioGroup("pick", { options: ["A", "B"] });
+    page.drawField(group, { x: 40, y: 700, width: 24, height: 24, option: "A" });
+    const pending = pdf.register(PdfString.fromString("A"));
+    group.acroField().getArray("Opt")!.push(pending);
+
+    const { loaded, radio } = await reloadRadio(pdf);
+    loaded.getPage(0)!.drawField(radio, { x: 40, y: 640, width: 24, height: 24, option: "A" });
+
+    function checkExports(doc: PDF, field: RadioField): void {
+      const opt = field.acroField().getArray("Opt")!;
+
+      expect(opt).toHaveLength(3);
+      expect(opt.at(0)).toEqual(PdfString.fromString("A"));
+      expect(opt.at(1)?.type).toBe("ref");
+      expect(opt.at(1, ref => doc.getObject(ref))).toEqual(PdfString.fromString("A"));
+      expect(opt.at(2)).toEqual(PdfString.fromString("B"));
+    }
+
+    checkExports(loaded, radio);
+    const saved = await reloadRadio(loaded);
+    checkExports(saved.loaded, saved.radio);
+  });
+
+  it("preserves a merged radio widget's export when adding a child", async () => {
+    const pdf = PDF.create();
+    const page = pdf.addPage();
+    const group = pdf.getOrCreateForm().createRadioGroup("pick", { options: ["A"] });
+    page.drawField(group, { x: 40, y: 700, width: 24, height: 24, option: "A" });
+
+    const field = group.acroField();
+    const widget = group.getWidgets()[0].dict;
+
+    for (const [key, value] of widget) {
+      if (key.value !== "Parent") {
+        field.set(key, value);
+      }
+    }
+
+    field.delete("Kids");
+    field.set("Opt", pdf.register(PdfArray.of(PdfString.fromString("export"))));
+    page.dict.getArray("Annots")!.set(0, group.getRef()!);
+
+    const { loaded, radio } = await reloadRadio(pdf);
+    expect(radio.getOptions()).toEqual(["A"]);
+    loaded.getPage(0)!.drawField(radio, { x: 40, y: 640, width: 24, height: 24, option: "A" });
+    expect(radio.getExportValues()).toEqual(["export"]);
+
+    const saved = await reloadRadio(loaded);
+    expect(saved.radio.getExportValues()).toEqual(["export"]);
+  });
+
+  it("counts unreadable kids when positioning a new radio export", async () => {
+    const pdf = PDF.create();
+    const page = pdf.addPage();
+    const group = pdf.getOrCreateForm().createRadioGroup("pick", { options: ["one", "two"] });
+    page.drawField(group, { x: 40, y: 700, width: 24, height: 24, option: "one" });
+    group.acroField().getArray("Kids")!.push(PdfNull.instance);
+
+    const { loaded, radio } = await reloadRadio(pdf);
+    expect(radio.getWidgets()).toHaveLength(1);
+    loaded.getPage(0)!.drawField(radio, { x: 40, y: 640, width: 24, height: 24, option: "one" });
+    expect(radio.getExportValues()).toEqual(["one", "two", "one"]);
+
+    const saved = await reloadRadio(loaded);
+    expect(saved.radio.getExportValues()).toEqual(["one", "two", "one"]);
+  });
+
+  it("leaves Opt absent when drawing a radio group without exports", async () => {
+    const pdf = PDF.create();
+    pdf.addPage();
+    const group = pdf.getOrCreateForm().createRadioGroup("pick", { options: ["one"] });
+    group.acroField().delete("Opt");
+
+    const { loaded, radio } = await reloadRadio(pdf);
+    loaded.getPage(0)!.drawField(radio, { x: 40, y: 700, width: 24, height: 24, option: "two" });
+    expect(radio.acroField().has("Opt")).toBe(false);
+
+    const { radio: complete } = await reloadRadio(loaded);
+    expect(complete.acroField().has("Opt")).toBe(false);
+    expect(complete.getOptions()).toEqual(["two"]);
+  });
+
   it("validates radio option value", async () => {
     const pdf = PDF.create();
     pdf.addPage({ size: "letter" });
@@ -726,6 +954,14 @@ describe("drawField", () => {
         option: "InvalidOption",
       }),
     ).toThrow("Invalid option");
+
+    expect(radioField.getExportValues()).toEqual(["Credit", "PayPal"]);
+    expect(radioField.acroField().getArray("Kids")).toHaveLength(0);
+
+    const saved = await PDF.load(await pdf.save());
+    const loaded = saved.getForm()!.getRadioGroup("payment")!;
+    expect(loaded.getExportValues()).toEqual(["Credit", "PayPal"]);
+    expect(loaded.getWidgets()).toHaveLength(0);
   });
 
   it("saves PDF with created fields", async () => {
