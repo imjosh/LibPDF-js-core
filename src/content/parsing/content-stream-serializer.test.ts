@@ -291,16 +291,16 @@ describe("ContentStreamSerializer", () => {
 
       expect(decode(bytes)).toBe("(a\nb) Tj");
     });
+  });
 
+  describe("round-trip", () => {
     it("keeps a carriage return through parse, serialize and parse", () => {
       const { operations } = new ContentStreamParser(encode("(a\\rb) Tj")).parse();
-      const reparsed = new ContentStreamParser(
-        ContentStreamSerializer.serialize(operations),
-      ).parse().operations;
-      const operand = (reparsed[0] as ParsedOperation).operands[0];
+      const bytes = ContentStreamSerializer.serialize(operations);
+      const reparsed = new ContentStreamParser(bytes).parse();
 
-      expect(operand.type === "string" ? Array.from(operand.value) : []).toEqual([
-        0x61, 0x0d, 0x62,
+      expect(reparsed.operations).toEqual([
+        { operator: "Tj", operands: [{ type: "string", value: encode("a\rb"), hex: false }] },
       ]);
     });
 
@@ -309,17 +309,12 @@ describe("ContentStreamSerializer", () => {
         operator: "Tj",
         operands: [{ type: "string", value: encode("a\r\nb"), hex: false }],
       };
-      const reparsed = new ContentStreamParser(ContentStreamSerializer.serialize([op])).parse()
-        .operations;
-      const operand = (reparsed[0] as ParsedOperation).operands[0];
+      const bytes = ContentStreamSerializer.serialize([op]);
+      const reparsed = new ContentStreamParser(bytes).parse();
 
-      expect(operand.type === "string" ? Array.from(operand.value) : []).toEqual([
-        0x61, 0x0d, 0x0a, 0x62,
-      ]);
+      expect(reparsed.operations).toEqual([op]);
     });
-  });
 
-  describe("round-trip", () => {
     it("parse -> serialize produces semantically equivalent result", () => {
       const original = "q 1 0 0 1 50 700 cm BT /F1 12 Tf (Hello) Tj ET Q";
       const parser = new ContentStreamParser(encode(original));

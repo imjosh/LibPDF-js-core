@@ -8,7 +8,7 @@ import {
   CHAR_PARENTHESIS_CLOSE,
   CHAR_PARENTHESIS_OPEN,
   CR,
-} from "./chars";
+} from "#src/helpers/chars";
 
 /**
  * Escape a PDF literal string for serialization.
@@ -16,7 +16,7 @@ import {
  * Handles:
  * - Backslash escaping for \, (, )
  * - Carriage return written as the \r escape, because a raw end-of-line marker
- *   inside a literal string is read back as a line feed (ISO 32000-2 §7.3.4.2)
+ *   inside a literal string is read back as a line feed (ISO 32000-2 §7.3.4.2, Table 3)
  * - Other bytes pass through unchanged
  *
  * @param bytes - Raw string bytes

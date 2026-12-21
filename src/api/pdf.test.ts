@@ -2,7 +2,7 @@ import { PdfDict } from "#src/objects/pdf-dict";
 import { PdfName } from "#src/objects/pdf-name";
 import { PdfNumber } from "#src/objects/pdf-number";
 import { PdfString } from "#src/objects/pdf-string";
-import { loadFixture, saveTestOutput } from "#src/test-utils";
+import { loadFixture, saveTestOutput, stringToBytes } from "#src/test-utils";
 import { describe, expect, it } from "vitest";
 
 import { PDF } from "./pdf";
@@ -1754,26 +1754,19 @@ describe("PDF", () => {
     });
 
     describe("carriage returns in literal strings", () => {
-      it("keeps a carriage return in the title through save and load", async () => {
+      it.each([
+        ["CR", "a\rb"],
+        ["CRLF", "a\r\nb"],
+      ])("keeps %s in the title through save and load", async (_ending, title) => {
         const pdf = PDF.create();
 
-        pdf.setTitle("a\rb");
+        pdf.setTitle(title);
         pdf.addPage();
 
-        const loaded = await PDF.load(await pdf.save());
+        const saved = await pdf.save();
+        const loaded = await PDF.load(saved);
 
-        expect(loaded.getTitle()).toBe("a\rb");
-      });
-
-      it("keeps a carriage return and line feed in the title through save and load", async () => {
-        const pdf = PDF.create();
-
-        pdf.setTitle("a\r\nb");
-        pdf.addPage();
-
-        const loaded = await PDF.load(await pdf.save());
-
-        expect(loaded.getTitle()).toBe("a\r\nb");
+        expect(loaded.getTitle()).toBe(title);
       });
 
       it("keeps a loaded \\r escape when the string is written again", async () => {
@@ -1788,16 +1781,17 @@ describe("PDF", () => {
         expect(text.split("(XXXX)")).toHaveLength(2);
 
         // Same byte length, so the cross-reference offsets stay valid.
-        const edited = Uint8Array.from(text.replace("(XXXX)", "(a\\rb)"), c => c.charCodeAt(0));
+        const edited = stringToBytes(text.replace("(XXXX)", "(a\\rb)"));
         const loaded = await PDF.load(edited);
 
         expect(loaded.getTitle()).toBe("a\rb");
 
-        // The title is unchanged, so only the author forces the Info dictionary out again.
+        // Without an edit, save() would return the original bytes.
         loaded.setAuthor("Someone");
 
         const reloaded = await PDF.load(await loaded.save());
 
+        expect(reloaded.getAuthor()).toBe("Someone");
         expect(reloaded.getTitle()).toBe("a\rb");
       });
     });
