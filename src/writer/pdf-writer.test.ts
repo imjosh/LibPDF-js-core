@@ -1,5 +1,7 @@
 import { PDF } from "#src/api/pdf";
 import { ObjectRegistry } from "#src/document/object-registry";
+import { bytesToHex } from "#src/helpers/buffer";
+import { Scanner } from "#src/io/scanner";
 import { PdfArray } from "#src/objects/pdf-array";
 import { PdfDict } from "#src/objects/pdf-dict";
 import { PdfName } from "#src/objects/pdf-name";
@@ -7,8 +9,10 @@ import { PdfNumber } from "#src/objects/pdf-number";
 import { PdfRef } from "#src/objects/pdf-ref";
 import { PdfStream } from "#src/objects/pdf-stream";
 import { PdfString } from "#src/objects/pdf-string";
+import { XRefParser } from "#src/parser/xref-parser";
+import { generateEncryption } from "#src/security/encryption-generator";
 import { loadFixture } from "#src/test-utils";
-import { describe, expect, it } from "vitest";
+import { assert, describe, expect, it } from "vitest";
 
 import { verifyIncrementalSave, writeComplete, writeIncremental } from "./pdf-writer";
 
@@ -714,26 +718,103 @@ describe("writeComplete", () => {
       expect(pdf2.getPages().length).toBe(1);
     });
 
-    it("preserves generation numbers on renumbered refs", () => {
-      // A defensive check: even though most PDFs use generation 0
-      // exclusively, the spec allows non-zero generations and the
-      // renumberer must preserve them when constructing new PdfRef
-      // instances. If renumberRef ever silently drops generation we'd
-      // produce subtly broken cross-references.
+    it.each([
+      { useXRefStream: false, infoFirst: false },
+      { useXRefStream: false, infoFirst: true },
+      { useXRefStream: true, infoFirst: false },
+      { useXRefStream: true, infoFirst: true },
+    ])(
+      "keeps generations separate (stream=$useXRefStream, info first=$infoFirst)",
+      ({ useXRefStream, infoFirst }) => {
+        const registry = new ObjectRegistry();
+        const root = PdfRef.of(7, 0);
+        const info = PdfRef.of(7, 1);
+        const catalog = PdfDict.of({ Type: PdfName.Catalog, Refs: PdfArray.of(root, info) });
+        const metadata = PdfDict.of({ Title: PdfString.fromString("Title") });
+
+        if (infoFirst) {
+          registry.addLoaded(info, metadata);
+          registry.addLoaded(root, catalog);
+        } else {
+          registry.addLoaded(root, catalog);
+          registry.addLoaded(info, metadata);
+        }
+
+        const { bytes, xrefOffset } = writeComplete(registry, { root, info, useXRefStream });
+        const { entries, trailer } = new XRefParser(new Scanner(bytes)).parseAt(xrefOffset);
+        const text = String.fromCharCode(...bytes);
+        const savedRoot = trailer.getRef("Root")!;
+        const savedInfo = trailer.getRef("Info")!;
+
+        expect(savedRoot.objectNumber).not.toBe(savedInfo.objectNumber);
+        expect(savedRoot.generation).toBe(0);
+        expect(savedInfo.generation).toBe(1);
+
+        function readBody(ref: PdfRef): string {
+          const entry = entries.get(ref.objectNumber);
+          assert(entry?.type === "uncompressed");
+          expect(entry.generation).toBe(ref.generation);
+
+          const body = text.slice(entry.offset, text.indexOf("endobj", entry.offset));
+          expect(body).toMatch(new RegExp(`^${ref.objectNumber} ${ref.generation} obj\\s`));
+
+          return body;
+        }
+
+        const savedCatalog = readBody(savedRoot);
+        expect(savedCatalog).toContain("/Type /Catalog");
+        expect(savedCatalog).toContain(`/Refs [${savedRoot.toString()} ${savedInfo.toString()}]`);
+        expect(readBody(savedInfo)).toContain("/Title (Title)");
+      },
+    );
+
+    it("writes the last body once per pair and nulls an unresolved child reference", () => {
       const registry = new ObjectRegistry();
+      const root = PdfRef.of(4);
+      const child = PdfRef.of(7, 1);
+      registry.addLoaded(
+        child,
+        PdfDict.of({ Type: PdfName.of("Child"), State: PdfName.of("Old") }),
+      );
 
-      // Register a single dict with a self-reference at gen 0 (we can't
-      // easily inject a non-zero generation through the public API, so
-      // this test mostly documents the invariant — see renumberRef).
-      const dict = PdfDict.of({ Type: PdfName.Catalog });
-      const ref = registry.register(dict);
+      PdfRef.clearCache();
+      const alias = PdfRef.of(7, 1);
+      registry.addLoaded(
+        alias,
+        PdfDict.of({ Type: PdfName.of("Child"), State: PdfName.of("Current") }),
+      );
+      registry.addLoaded(root, PdfDict.of({ Refs: PdfArray.of(child, alias, PdfRef.of(7, 2)) }));
 
-      const result = writeComplete(registry, { root: ref });
-      const text = Buffer.from(result.bytes).toString("latin1");
+      const { bytes } = writeComplete(registry, { root });
+      const text = String.fromCharCode(...bytes);
 
-      // The catalog ref in the trailer must use gen 0.
-      expect(text).toMatch(/\/Root\s+1\s+0\s+R/);
-      assertNoDanglingRefs(result.bytes);
+      expect(text.match(/\/Type \/Child/g)).toHaveLength(1);
+      expect(text).toContain("/State /Current");
+      expect(text).toContain("/Refs [1 1 R 1 1 R null]");
+      expect(text).toContain("/Size 3");
+      expect(writeComplete(registry, { root }).bytes).toEqual(bytes);
+    });
+
+    it("recognizes the encryption dictionary by its complete reference after a cache clear", () => {
+      const registry = new ObjectRegistry();
+      const { encryptDict, securityHandler, fileId } = generateEncryption({});
+      const root = PdfRef.of(7, 0);
+      registry.addLoaded(
+        root,
+        PdfDict.of({ Type: PdfName.Catalog, Label: PdfString.fromString("data") }),
+      );
+      registry.addLoaded(PdfRef.of(7, 1), encryptDict);
+      PdfRef.clearCache();
+
+      const { bytes } = writeComplete(registry, {
+        root,
+        encrypt: PdfRef.of(7, 1),
+        securityHandler,
+        id: fileId,
+      });
+      const text = String.fromCharCode(...bytes);
+      expect(text).toContain(`/U <${bytesToHex(encryptDict.getString("U")!.bytes)}>`);
+      expect(text).toMatch(/\/Label <[\da-fA-F]+>/);
     });
   });
 });
