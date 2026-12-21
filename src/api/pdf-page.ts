@@ -696,6 +696,10 @@ export class PDFPage {
     // Add widget to field's /Kids array
     const widget = field.addWidget(widgetDict);
 
+    if (field instanceof RadioField && options.option) {
+      this.placeRadioExport(field, options.option);
+    }
+
     // Add widget ref to page's /Annots array
     if (!widget.ref) {
       throw new Error("Widget annotation must have a reference");
@@ -704,6 +708,51 @@ export class PDFPage {
 
     // Generate appearance stream for the widget
     this.generateWidgetAppearance(field, widget, options);
+  }
+
+  /** Pair the newly appended radio widget with its export in /Opt. */
+  private placeRadioExport(field: RadioField, option: string): void {
+    const fieldDict = field.acroField();
+
+    const resolve = this.ctx.resolve.bind(this.ctx);
+    const opt = fieldDict.getArray("Opt", resolve);
+    const kids = fieldDict.getArray("Kids", resolve);
+
+    // A merged widget is itself the field and has no position in /Kids.
+    if (!opt || !kids || fieldDict.has("Rect")) {
+      return;
+    }
+
+    // addWidget just appended to /Kids. Earlier /Opt slots already belong to widgets.
+    const index = kids.length - 1;
+
+    if (opt.length < index) {
+      // Appending to a short array would assign the export to an earlier widget.
+      return;
+    }
+
+    let match = -1;
+
+    for (let i = index; i < opt.length; i++) {
+      const item = opt.at(i, resolve);
+
+      if (item instanceof PdfString && item.asString() === option) {
+        match = i;
+        break;
+      }
+    }
+
+    if (match === index) {
+      return;
+    }
+
+    const values = opt.toArray();
+    const value = match < 0 ? PdfString.fromString(option) : values.splice(match, 1)[0];
+    values.splice(index, 0, value);
+
+    // Other fields can share an indirect array. Keep the replacement indirect for validation.
+    const updated = new PdfArray(values);
+    fieldDict.set("Opt", fieldDict.getRef("Opt") ? this.ctx.register(updated) : updated);
   }
 
   /**
