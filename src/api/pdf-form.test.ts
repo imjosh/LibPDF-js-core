@@ -3,12 +3,14 @@ import { hexToBytes } from "#src/helpers/buffer";
 import { grayscale } from "#src/helpers/colors";
 import { parseRect } from "#src/helpers/rect";
 import { degrees } from "#src/helpers/rotations";
+import type { HighlightMode } from "#src/index";
 import { PdfArray } from "#src/objects/pdf-array";
 import { PdfDict } from "#src/objects/pdf-dict";
 import { PdfName } from "#src/objects/pdf-name";
 import { PdfNumber } from "#src/objects/pdf-number";
 import { PdfRef } from "#src/objects/pdf-ref";
 import { PdfStream } from "#src/objects/pdf-stream";
+import { PdfString } from "#src/objects/pdf-string";
 import { loadFixture } from "#src/test-utils";
 import { serializeObject } from "#src/writer/serializer";
 import { describe, expect, it } from "vitest";
@@ -1503,6 +1505,208 @@ describe("drawField", () => {
         expectCheckbox(box, onValue, onValue, reset, 1);
       });
     }
+  });
+
+  describe("highlightMode", () => {
+    const rect = { x: 72, y: 640, width: 80, height: 22 };
+
+    function drawFields(options: { highlightMode?: HighlightMode }) {
+      const pdf = PDF.create();
+      const page = pdf.addPage();
+      const form = pdf.getOrCreateForm();
+      const style = { borderColor: grayscale(0), borderWidth: 1, backgroundColor: grayscale(0.8) };
+      const choices = { ...style, options: ["A", "B"], defaultValue: "A" };
+
+      const text = form.createTextField("text", { ...style, defaultValue: "Hello" });
+      const checkbox = form.createCheckbox("checkbox", { ...style, defaultChecked: true });
+      const radio = form.createRadioGroup("radio", choices);
+      const dropdown = form.createDropdown("dropdown", choices);
+      const listbox = form.createListbox("listbox", { ...choices, defaultValue: ["A"] });
+
+      page.drawField(text, { ...rect, ...options });
+      page.drawField(checkbox, { ...rect, ...options });
+      page.drawField(radio, { ...rect, ...options, option: "A" });
+      page.drawField(dropdown, { ...rect, ...options });
+      page.drawField(listbox, { ...rect, ...options });
+
+      return pdf;
+    }
+
+    function checkFields(pdf: PDF, control: PDF, expected?: string) {
+      const fields = pdf.getForm()!.getFields();
+      expect(fields).toHaveLength(5);
+
+      for (const field of fields) {
+        const original = control.getForm()!.getField(field.name)!;
+        const [widget] = field.getWidgets();
+        const [baseline] = original.getWidgets();
+
+        expect(field.getDict().has("H")).toBe(false);
+        expect(serializeObject(field.getDict())).toEqual(serializeObject(original.getDict()));
+        expect(baseline.dict.has("H")).toBe(false);
+        expect(widget.dict.has("H")).toBe(expected !== undefined);
+        expect(widget.dict.getName("H")?.value).toBe(expected);
+
+        // Compare the entire widget except /H, then follow the normal appearance references.
+        const dict = widget.dict.clone();
+        dict.delete("H");
+        expect(serializeObject(dict)).toEqual(serializeObject(baseline.dict));
+
+        const ap = widget.dict.getDict("AP")!;
+        expect(ap.has("D")).toBe(false);
+        expect(ap.has("R")).toBe(false);
+
+        const normal = ap.getDict("N");
+        const states = normal ? Array.from(normal.keys(), key => key.value) : [undefined];
+
+        for (const state of states) {
+          expect(serializeObject(widget.getNormalAppearance(state)!)).toEqual(
+            serializeObject(baseline.getNormalAppearance(state)!),
+          );
+        }
+      }
+    }
+
+    it.each([
+      ["None", "N"],
+      ["Invert", "I"],
+      ["Outline", "O"],
+      ["Push", "P"],
+    ] as const)("maps %s to /H /%s on each field type", async (highlightMode, name) => {
+      const pdf = drawFields({ highlightMode });
+      const control = drawFields({});
+
+      checkFields(pdf, control, name);
+      checkFields(await PDF.load(await pdf.save()), await PDF.load(await control.save()), name);
+    });
+
+    it("omits /H when highlightMode is absent or undefined", async () => {
+      const omitted = drawFields({});
+      const explicit = drawFields({ highlightMode: undefined });
+
+      checkFields(explicit, omitted);
+      checkFields(await PDF.load(await explicit.save()), await PDF.load(await omitted.save()));
+    });
+
+    it("keeps each radio widget's mode independent", async () => {
+      const pdf = PDF.create();
+      const page = pdf.addPage();
+      const radio = pdf.getOrCreateForm().createRadioGroup("plan", { options: ["A", "B", "C"] });
+
+      page.drawField(radio, { ...rect, option: "A", highlightMode: "None" });
+      page.drawField(radio, { ...rect, y: 600, option: "B", highlightMode: "Push" });
+      page.drawField(radio, { ...rect, y: 560, option: "C" });
+
+      function check(group: FormField) {
+        const [a, b, c] = group.getWidgets();
+        expect(a.dict.getName("H")?.value).toBe("N");
+        expect(b.dict.getName("H")?.value).toBe("P");
+        expect(c.dict.has("H")).toBe(false);
+      }
+
+      check(radio);
+      const reloaded = await PDF.load(await pdf.save());
+      check(reloaded.getForm()!.getRadioGroup("plan")!);
+    });
+
+    it("preserves all existing widgets on a loaded push button", async () => {
+      const bytes = await loadFixture("issues", "form-filling/5e_character_sheet.pdf");
+      const pdf = await PDF.load(bytes);
+      const button = pdf.getForm()!.getButton("CHARACTER IMAGE")!;
+      const originals = button.getWidgets().map(widget => serializeObject(widget.dict));
+      expect(originals).toHaveLength(3);
+
+      pdf.getPage(0)!.drawField(button, { ...rect, highlightMode: "Outline" });
+
+      function check(field: FormField) {
+        const widgets = field.getWidgets();
+        expect(widgets).toHaveLength(4);
+        expect(widgets.slice(0, 3).map(widget => serializeObject(widget.dict))).toEqual(originals);
+        expect(widgets[3].dict.getName("H")?.value).toBe("O");
+      }
+
+      check(button);
+      // A full rewrite renumbers references in the original widget dictionaries.
+      const reloaded = await PDF.load(await pdf.save({ incremental: true }));
+      check(reloaded.getForm()!.getButton("CHARACTER IMAGE")!);
+    });
+
+    function snapshot(pdf: PDF, field: FormField) {
+      const { registry } = pdf.context;
+
+      return {
+        widgets: field.getWidgets().map(widget => serializeObject(widget.dict)),
+        kids: field.getDict().getArray("Kids")?.toArray(),
+        annots: pdf.getPage(0)!.dict.getArray("Annots")?.toArray(),
+        next: registry.nextObjectNumber,
+        registered: [...registry.getNewObjects().keys()],
+      };
+    }
+
+    it("rejects invalid modes without changing the page, field or registry", () => {
+      const pdf = PDF.create();
+      const page = pdf.addPage();
+      const form = pdf.getOrCreateForm();
+      const text = form.createTextField("text");
+      const radio = form.createRadioGroup("plan", { options: ["A", "B"] });
+      const error = expect.objectContaining({
+        constructor: TypeError,
+        message: expect.stringMatching(/highlightMode.*None.*Invert.*Outline.*Push/),
+      });
+
+      const invalid = { ...rect, highlightMode: "none" } as const;
+      const before = snapshot(pdf, text);
+      // @ts-expect-error A predeclared options object must use an exact HighlightMode literal.
+      expect(() => page.drawField(text, invalid)).toThrow('got "none"');
+      expect(snapshot(pdf, text)).toEqual(before);
+      page.drawField(text, { ...rect, highlightMode: "Invert" });
+
+      page.drawField(radio, { ...rect, option: "A" });
+      const populated = snapshot(pdf, radio);
+
+      for (const highlightMode of ["none", "", "T", "toString", null, ["Push"], Symbol("Push")]) {
+        // @ts-expect-error JavaScript callers can supply values outside HighlightMode.
+        expect(() => page.drawField(radio, { ...rect, option: "B", highlightMode })).toThrow(error);
+        expect(snapshot(pdf, radio)).toEqual(populated);
+      }
+
+      const placement = { ...rect, option: "B", highlightMode: "Push" };
+      // @ts-expect-error The valid spelling widens to string on a mutable object.
+      page.drawField(radio, placement);
+      expect(radio.getWidgets()).toHaveLength(2);
+    });
+
+    it("checks the radio choice before the highlight mode", () => {
+      const pdf = PDF.create();
+      const page = pdf.addPage();
+      const radio = pdf.getOrCreateForm().createRadioGroup("plan", { options: ["A"] });
+      const invalid = { ...rect, highlightMode: "none" } as const;
+      const before = snapshot(pdf, radio);
+
+      // @ts-expect-error TypeScript rejects the mode. At runtime the radio choice error must come first.
+      expect(() => page.drawField(radio, invalid)).toThrow("requires option parameter");
+      // @ts-expect-error TypeScript rejects the mode. At runtime the radio choice error must come first.
+      expect(() => page.drawField(radio, { ...invalid, option: "B" })).toThrow("Invalid option");
+      expect(snapshot(pdf, radio)).toEqual(before);
+    });
+
+    it("checks field registration before the highlight mode", async () => {
+      const source = PDF.create();
+      source.addPage();
+      const direct = PdfDict.of({ FT: PdfName.of("Tx"), T: PdfString.fromString("direct") });
+      source.getCatalog().set("AcroForm", PdfDict.of({ Fields: PdfArray.of(direct) }));
+
+      const pdf = await PDF.load(await source.save());
+      const field = pdf.getForm()!.getTextField("direct")!;
+      expect(field.getRef()).toBeNull();
+      const before = snapshot(pdf, field);
+
+      // @ts-expect-error The mode is invalid even if the field were registered.
+      expect(() => pdf.getPage(0)!.drawField(field, { ...rect, highlightMode: "none" })).toThrow(
+        "Field must be registered",
+      );
+      expect(snapshot(pdf, field)).toEqual(before);
+    });
   });
 
   it("places a text field on a page", async () => {

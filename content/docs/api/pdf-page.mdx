@@ -760,19 +760,21 @@ When you add another widget after reloading a form, LibPDF reads the stored symb
 
 Changing the value preserves complete on and off appearances. Forcing regeneration on fields marked for update can replace custom marks with the default checkbox check or radio dot and ring.
 
-| Param              | Type        | Description                                    |
-| ------------------ | ----------- | ---------------------------------------------- |
-| `field`            | `FormField` | Field to draw                                  |
-| `options.x`        | `number`    | X position                                     |
-| `options.y`        | `number`    | Y position                                     |
-| `options.width`    | `number`    | Widget width                                   |
-| `options.height`   | `number`    | Widget height                                  |
-| `[options.option]` | `string`    | Radio option value (required for radio groups) |
+| Param                     | Type            | Description                                       |
+| ------------------------- | --------------- | ------------------------------------------------- |
+| `field`                   | `FormField`     | Field to draw                                     |
+| `options.x`               | `number`        | X position                                        |
+| `options.y`               | `number`        | Y position                                        |
+| `options.width`           | `number`        | Widget width                                      |
+| `options.height`          | `number`        | Widget height                                     |
+| `[options.option]`        | `string`        | Radio option value (required for radio groups)    |
+| `[options.highlightMode]` | `HighlightMode` | Press effect for this widget (default `"Invert"`) |
 
 **Throws**:
 
 - `Error` - If a signature field is signed or already has a widget on any page
 - `Error` - If radio group option is missing or invalid
+- `TypeError` - If you supply a defined `highlightMode` outside the four choices below. LibPDF rejects the draw before adding a widget.
 
 ```typescript
 // Text field
@@ -817,6 +819,42 @@ LibPDF uses a separate widget with a `/Parent` link even for one box. ISO 32000-
 §12.7.5.5 limits a signature field to one widget. Section 12.7.4.1, Table 226 allows a
 separate child, and §12.5.6.19, Table 191 permits this link. ISO 32000-1:2008
 §12.5.6.19, Table 188 describes the link as absent for a single widget.
+
+#### Choose the effect while the mouse button is down
+
+Set `highlightMode` on each `drawField` call. For example, request no press effect on a checkbox while still letting the reader check it.
+
+```typescript
+import { grayscale, PDF } from "@libpdf/core";
+
+const pdf = PDF.create();
+const page = pdf.addPage();
+const form = pdf.getOrCreateForm();
+const copy = form.createCheckbox("sendCopy", { borderColor: grayscale(0) });
+
+page.drawField(copy, { x: 72, y: 640, width: 12, height: 12, highlightMode: "None" });
+page.drawText("Send a copy", { x: 88, y: 641, size: 10 });
+```
+
+| `highlightMode` | Widget entry | Requested effect while pressed inside the widget                    |
+| --------------- | ------------ | ------------------------------------------------------------------- |
+| `"None"`        | `/H /N`      | Show no press effect                                                |
+| `"Invert"`      | `/H /I`      | Invert the colors inside the rectangle                              |
+| `"Outline"`     | `/H /O`      | Invert the border colors                                            |
+| `"Push"`        | `/H /P`      | Show the down appearance if available, otherwise shift the contents |
+
+Omit `highlightMode` or pass `undefined` to leave `/H` out and use the PDF default of `"Invert"`. Passing `"Invert"` explicitly writes `/H /I`. Only `"Push"` uses a down appearance. The other modes override it. LibPDF creates no down or rollover appearance for this option.
+
+The request applies only to the new widget. Viewers decide what to display and may show the same feedback for several modes. The mode does not control hover text, focus, form-wide highlighting or whether the checkbox changes state on release.
+
+Earlier versions ignored `highlightMode` at runtime. JavaScript callers who already pass it now get a widget entry or a `TypeError` for an invalid value.
+
+TypeScript previously rejected the extra property in inline options but could accept it on a variable. It now checks the value in both cases. If TypeScript infers `string` for a valid spelling, annotate the object with `DrawFieldOptions` or use `as const` to preserve the literal.
+
+```typescript
+const placement = { x: 72, y: 600, width: 12, height: 12, highlightMode: "Outline" } as const;
+page.drawField(copy, placement);
+```
 
 ---
 
