@@ -11,6 +11,7 @@ import { Scanner } from "#src/io/scanner";
 import { PdfArray } from "#src/objects/pdf-array";
 import { PdfDict } from "#src/objects/pdf-dict";
 import { PdfName } from "#src/objects/pdf-name";
+import { PdfNull } from "#src/objects/pdf-null";
 import { PdfNumber } from "#src/objects/pdf-number";
 import { PdfRef } from "#src/objects/pdf-ref";
 import { PdfStream } from "#src/objects/pdf-stream";
@@ -663,6 +664,33 @@ describe("appearance character codes", () => {
     });
 
     expect(resolveAppearanceFont(acroForm, field, "é")).toMatchObject({ name: "Cour" });
+  });
+
+  it.each([
+    { name: "empty", encoding: new PdfDict() },
+    { name: "no differences", encoding: PdfDict.of({ Differences: new PdfArray() }) },
+    { name: "null base", encoding: PdfDict.of({ BaseEncoding: PdfNull.instance }) },
+  ])("starts an encoding dictionary at StandardEncoding ($name)", ({ encoding }) => {
+    const helvetica = type1Font("Helvetica");
+    helvetica.set("Encoding", encoding);
+    const { field, acroForm } = formWithFonts("Helv", {
+      Helv: helvetica,
+      Cour: winAnsiFont("Courier"),
+    });
+
+    expect(resolveAppearanceFont(acroForm, field, "é")).toMatchObject({ name: "Cour" });
+
+    const font = resolveAppearanceFont(acroForm, field, "’");
+
+    expect(font).toMatchObject({ name: "Helv", ref: expect.anything() });
+    expect(encodeTextForFont("’", font).bytes).toEqual(Uint8Array.of(0x27));
+  });
+
+  it("does not infer coverage from a null encoding", () => {
+    const helvetica = type1Font("Helvetica");
+    helvetica.set("Encoding", PdfNull.instance);
+
+    expect(encodeTextForFont("’", parse(helvetica))).toEqual(PdfString.fromString("’"));
   });
 
   it("keeps custom Helvetica assignments and their advances", () => {
