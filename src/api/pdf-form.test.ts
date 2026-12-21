@@ -1,3 +1,4 @@
+import type { FieldOptions, PDFForm } from "#src/api/pdf-form";
 import type { CheckboxField, FormField, TerminalField } from "#src/document/forms/fields";
 import { helveticaDifferences, type1Font } from "#src/fonts/test-helpers";
 import { hexToBytes } from "#src/helpers/buffer";
@@ -17,7 +18,6 @@ import { serializeObject } from "#src/writer/serializer";
 import { describe, expect, it } from "vitest";
 
 import { PDF } from "./pdf";
-import type { FieldOptions, PDFForm } from "./pdf-form";
 
 /**
  * Read the `Tf` operator from a field's first widget appearance, and the
@@ -863,8 +863,7 @@ describe("Field Creation", () => {
   });
 
   describe("/SigFlags", () => {
-    /** Save, reload, and return the reloaded document's AcroForm dictionary. */
-    async function reloadedAcroFormDict(pdf: PDF): Promise<PdfDict | undefined> {
+    async function saveAndReloadAcroFormDict(pdf: PDF): Promise<PdfDict | undefined> {
       const reloaded = await PDF.load(await pdf.save());
 
       return reloaded.getForm()?.acroForm().getDict();
@@ -884,7 +883,7 @@ describe("Field Creation", () => {
 
       create(pdf.getOrCreateForm());
 
-      const acroForm = await reloadedAcroFormDict(pdf);
+      const acroForm = await saveAndReloadAcroFormDict(pdf);
 
       expect(acroForm).toBeDefined();
       expect(acroForm?.has("SigFlags")).toBe(false);
@@ -896,7 +895,7 @@ describe("Field Creation", () => {
 
       pdf.getOrCreateForm().createSignatureField("Signature1");
 
-      const acroForm = await reloadedAcroFormDict(pdf);
+      const acroForm = await saveAndReloadAcroFormDict(pdf);
 
       expect(acroForm?.getNumber("SigFlags")?.value).toBe(1);
     });
@@ -910,9 +909,26 @@ describe("Field Creation", () => {
 
       pdf.getOrCreateForm().createTextField("a");
 
-      const acroForm = await reloadedAcroFormDict(pdf);
+      const acroForm = await saveAndReloadAcroFormDict(pdf);
 
       expect(acroForm?.getNumber("SigFlags")?.value).toBe(2);
+    });
+
+    it("keeps AppendOnly when adding a signature field with indirect flags", async () => {
+      const source = PDF.create();
+      source.addPage();
+      const flags = source.context.registry.register(PdfNumber.of(3));
+      source.getOrCreateForm().acroForm().getDict().set("SigFlags", flags);
+
+      const pdf = await PDF.load(await source.save());
+      const form = pdf.getOrCreateForm();
+      expect(form.acroForm().getDict().getRef("SigFlags")).toBeDefined();
+
+      form.createSignatureField("Approval");
+
+      const loaded = await PDF.load(await pdf.save());
+
+      expect(loaded.getForm()?.acroForm().signatureFlags).toBe(3);
     });
   });
 

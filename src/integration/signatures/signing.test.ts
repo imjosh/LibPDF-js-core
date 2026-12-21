@@ -433,35 +433,27 @@ describe("signing integration", { timeout: NETWORK_TEST_TIMEOUT }, () => {
       expect(signed.getForm()?.acroForm().signatureFlags).toBe(3);
     });
 
-    it("sets SignaturesExist and AppendOnly when signing into an existing unsigned field", async () => {
+    it.each([
+      { selection: "the named field", options: { fieldName: "Approval" }, target: "Approval" },
+      { selection: "the first empty field", options: {}, target: "Review" },
+    ])("sets both flags when signing reuses $selection", async ({ options, target }) => {
       const pdf = await PDF.load(await loadFixture("basic", "rot0.pdf"));
-      pdf.getOrCreateForm().createSignatureField("Approval");
+      const form = pdf.getOrCreateForm();
+      form.createSignatureField("Review");
+      form.createSignatureField("Approval");
 
       const prepared = await PDF.load(await pdf.save());
+      expect(prepared.getForm()?.acroForm().signatureFlags).toBe(1);
+
       const signer = await loadTestSigner();
-
-      const { bytes } = await prepared.sign({ signer, fieldName: "Approval" });
-
+      const { bytes } = await prepared.sign({ signer, ...options });
       const signed = await PDF.load(bytes);
+      const result = signed.getForm();
+      const field = result?.getSignatureField(target);
 
-      expect(signed.getForm()?.getFieldNames()).toEqual(["Approval"]);
-      expect(signed.getForm()?.acroForm().signatureFlags).toBe(3);
-    });
-
-    it("sets SignaturesExist and AppendOnly when signing reuses the first empty field", async () => {
-      const pdf = await PDF.load(await loadFixture("basic", "rot0.pdf"));
-      pdf.getOrCreateForm().createSignatureField("Approval");
-
-      const prepared = await PDF.load(await pdf.save());
-      const signer = await loadTestSigner();
-
-      // No field name: signing picks the first unsigned signature field.
-      const { bytes } = await prepared.sign({ signer });
-
-      const signed = await PDF.load(bytes);
-
-      expect(signed.getForm()?.getFieldNames()).toEqual(["Approval"]);
-      expect(signed.getForm()?.acroForm().signatureFlags).toBe(3);
+      expect(result?.getFieldNames()).toEqual(["Review", "Approval"]);
+      expect(field?.getSignatureDict()?.getName("Type")?.value).toBe("Sig");
+      expect(result?.acroForm().signatureFlags).toBe(3);
     });
   });
 
