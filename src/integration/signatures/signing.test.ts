@@ -6,7 +6,13 @@
  */
 
 import { PDF } from "#src/api/pdf";
+import type { SignatureField } from "#src/document/forms/fields";
 import { hexToBytes } from "#src/helpers/buffer";
+import { PdfArray } from "#src/objects/pdf-array";
+import { PdfDict } from "#src/objects/pdf-dict";
+import { PdfName } from "#src/objects/pdf-name";
+import { PdfNumber } from "#src/objects/pdf-number";
+import type { PdfRef } from "#src/objects/pdf-ref";
 import { getSignedAttributeOids } from "#src/signatures/formats/test-helpers";
 import { OID_SIGNING_TIME } from "#src/signatures/oids";
 import { P12Signer } from "#src/signatures/signers";
@@ -302,6 +308,93 @@ describe("signing integration", { timeout: NETWORK_TEST_TIMEOUT }, () => {
 
       // Should have substantial length (CMS signature)
       expect(contentsHex.length).toBeGreaterThan(1000);
+    });
+  });
+
+  describe("signature field widgets", () => {
+    function secondPageAnnotations(pdf: PDF) {
+      return pdf.getPage(1)!.dict.getArray("Annots")!.toArray();
+    }
+
+    function expectOriginalWidget(field: SignatureField, widgetRef: PdfRef) {
+      expect(field.isSigned()).toBe(false);
+      expect(field.getWidgets()).toMatchObject([{ ref: widgetRef, rect: [10, 20, 110, 60] }]);
+    }
+
+    async function loadFormWithWidget() {
+      const source = PDF.create();
+      source.addPage();
+
+      const page = source.addPage();
+      const field = source.getOrCreateForm().createSignatureField("Approval");
+      const widget = PdfDict.of({
+        Type: PdfName.of("Annot"),
+        Subtype: PdfName.of("Widget"),
+        Parent: field.getRef()!,
+        P: page.ref,
+        Rect: new PdfArray([10, 20, 110, 60].map(value => PdfNumber.of(value))),
+      });
+      const widgetRef = field.addWidget(widget).ref!;
+
+      page.dict.set("Annots", PdfArray.of(widgetRef));
+
+      const pdf = await PDF.load(await source.save());
+      const held = pdf.getForm()!.getSignatureField("Approval")!;
+
+      expectOriginalWidget(held, widgetRef);
+      expect(secondPageAnnotations(pdf)).toContainEqual(widgetRef);
+
+      return { pdf, held, widgetRef };
+    }
+
+    function expectSigned(field: SignatureField) {
+      const signature = field.getSignatureDict()!;
+
+      expect(field.isSigned()).toBe(true);
+      expect(signature.getArray("ByteRange")).toHaveLength(4);
+      expect(signature.getString("Contents")!.bytes.some(byte => byte !== 0)).toBe(true);
+    }
+
+    it.each([
+      { selection: "by name", fieldName: "Approval" },
+      { selection: "automatically", fieldName: undefined },
+    ])("updates the held field's widget when selected $selection", async ({ fieldName }) => {
+      const { pdf, held, widgetRef } = await loadFormWithWidget();
+      const signer = await loadTestSigner();
+
+      const { bytes } = await pdf.sign({ signer, fieldName });
+
+      for (const doc of [pdf, await PDF.load(bytes)]) {
+        const field = doc.getForm()!.getSignatureField("Approval")!;
+
+        expect(field).not.toBe(held);
+        expectSigned(field);
+        expect(field.getRef()).toEqual(held.getRef());
+        expect(field.getDict().has("Kids")).toBe(false);
+        expect(field.getWidgets()).toMatchObject([{ ref: field.getRef(), rect: [0, 0, 0, 0] }]);
+        expect(secondPageAnnotations(doc)).not.toContainEqual(widgetRef);
+      }
+
+      expect(held.getDict().has("Kids")).toBe(false);
+      expect(held.getWidgets()).toMatchObject([{ ref: held.getRef(), rect: [0, 0, 0, 0] }]);
+    });
+
+    it("keeps the original widget when signing a new field", async () => {
+      const { pdf, held, widgetRef } = await loadFormWithWidget();
+      const signer = await loadTestSigner();
+
+      const { bytes } = await pdf.sign({ signer, fieldName: "Reviewer" });
+
+      expectOriginalWidget(held, widgetRef);
+
+      for (const doc of [pdf, await PDF.load(bytes)]) {
+        const form = doc.getForm()!;
+        const field = form.getSignatureField("Approval")!;
+
+        expectOriginalWidget(field, widgetRef);
+        expect(secondPageAnnotations(doc)).toContainEqual(widgetRef);
+        expectSigned(form.getSignatureField("Reviewer")!);
+      }
     });
   });
 
