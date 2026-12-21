@@ -353,8 +353,7 @@ export class PDFSignature {
         .getDict();
     }
 
-    // The document now holds a signature, and a full rewrite would break it
-    // (ISO 32000-2, 12.7.3, Table 225). Bits already set are kept.
+    // Both new and reused fields need the flags in the revision being signed.
     form.acroForm().addSignatureFlags(SignatureFlags.SIGNATURES_EXIST | SignatureFlags.APPEND_ONLY);
 
     // Set signature value

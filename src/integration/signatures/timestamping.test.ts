@@ -206,6 +206,7 @@ describe("timestamping integration", { timeout: NETWORK_TEST_TIMEOUT }, () => {
       pdf.getOrCreateForm().createSignatureField("ArchivalTimestamp");
 
       const prepared = await PDF.load(await pdf.save());
+      expect(prepared.getForm()?.acroForm().signatureFlags).toBe(1);
 
       const { bytes } = await prepared.addTimestamp({
         timestampAuthority: stubTsa,
@@ -213,9 +214,12 @@ describe("timestamping integration", { timeout: NETWORK_TEST_TIMEOUT }, () => {
       });
 
       const timestamped = await PDF.load(bytes);
+      const result = timestamped.getForm();
+      const field = result?.getSignatureField("ArchivalTimestamp");
 
-      expect(timestamped.getForm()?.getFieldNames()).toEqual(["ArchivalTimestamp"]);
-      expect(timestamped.getForm()?.acroForm().signatureFlags).toBe(3);
+      expect(result?.getFieldNames()).toEqual(["ArchivalTimestamp"]);
+      expect(field?.getSignatureDict()?.getName("Type")?.value).toBe("DocTimeStamp");
+      expect(result?.acroForm().signatureFlags).toBe(3);
     });
   });
 

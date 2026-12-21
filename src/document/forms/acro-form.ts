@@ -130,21 +130,21 @@ export class AcroForm implements AcroFormLike {
    * Bit 2: AppendOnly
    */
   get signatureFlags(): number {
-    return this.dict.getNumber("SigFlags")?.value ?? 0;
+    return this.dict.getNumber("SigFlags", this.registry.resolve.bind(this.registry))?.value ?? 0;
   }
 
   /**
-   * Whether the document contains signatures.
+   * Whether the document reports at least one signature field, signed or unsigned.
    */
   get hasSignatures(): boolean {
-    return (this.signatureFlags & 1) !== 0;
+    return (this.signatureFlags & SignatureFlags.SIGNATURES_EXIST) !== 0;
   }
 
   /**
-   * Whether the document should be saved incrementally (append-only).
+   * Whether the document reports signatures that a full save could invalidate.
    */
   get isAppendOnly(): boolean {
-    return (this.signatureFlags & 2) !== 0;
+    return (this.signatureFlags & SignatureFlags.APPEND_ONLY) !== 0;
   }
 
   /**
@@ -154,7 +154,9 @@ export class AcroForm implements AcroFormLike {
    */
   addSignatureFlags(flags: number): void {
     const current = this.signatureFlags;
-    const updated = current | flags;
+
+    // JavaScript's bitwise OR returns a signed integer. /SigFlags is unsigned.
+    const updated = (current | flags) >>> 0;
 
     // Leave the dictionary untouched (and unmodified for incremental saves)
     // when every bit is already set.

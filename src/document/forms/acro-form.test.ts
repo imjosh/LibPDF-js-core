@@ -1,4 +1,5 @@
 import { PDF } from "#src/api/pdf";
+import { AcroForm, SignatureFlags } from "#src/document/forms/acro-form";
 import { PdfArray } from "#src/objects/pdf-array";
 import { PdfDict } from "#src/objects/pdf-dict";
 import { PdfName } from "#src/objects/pdf-name";
@@ -8,7 +9,6 @@ import { PdfRef } from "#src/objects/pdf-ref";
 import { loadFixture, toAsciiString } from "#src/test-utils";
 import { describe, expect, it } from "vitest";
 
-import { AcroForm, SignatureFlags } from "./acro-form";
 import type {
   ButtonField,
   CheckboxField,
@@ -103,7 +103,7 @@ describe("AcroForm", () => {
       expect(form?.isAppendOnly).toBe(true);
     });
 
-    it("addSignatureFlags sets bits without clearing ones already set", async () => {
+    it("addSignatureFlags sets bits without clearing ones already set", () => {
       const pdf = PDF.create();
       const form = pdf.getOrCreateForm().acroForm();
 
@@ -116,6 +116,15 @@ describe("AcroForm", () => {
       form.addSignatureFlags(SignatureFlags.SIGNATURES_EXIST | SignatureFlags.APPEND_ONLY);
 
       expect(form.signatureFlags).toBe(7);
+    });
+
+    it("keeps the unsigned value when the high bit is set", () => {
+      const form = PDF.create().getOrCreateForm().acroForm();
+      form.getDict().set("SigFlags", PdfNumber.of(0x80000000));
+
+      form.addSignatureFlags(SignatureFlags.SIGNATURES_EXIST);
+
+      expect(form.signatureFlags).toBe(0x80000001);
     });
   });
 
