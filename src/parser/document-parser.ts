@@ -18,7 +18,11 @@ import { StandardSecurityHandler, tryEmptyPassword } from "#src/security/standar
 
 import { BruteForceParser } from "./brute-force-parser";
 import { RecoverableParseError, StructureError, UnrecoverableParseError } from "./errors";
-import { IndirectObjectParser, type LengthResolver } from "./indirect-object-parser";
+import {
+  type IndirectObject,
+  IndirectObjectParser,
+  type LengthResolver,
+} from "./indirect-object-parser";
 import { ObjectStreamParser } from "./object-stream-parser";
 import { type XRefEntry, XRefParser } from "./xref-parser";
 
@@ -93,6 +97,9 @@ export interface ParsedDocument {
 
   /** Get an object by reference (with caching and decryption) */
   getObject(ref: PdfRef): PdfObject | null;
+
+  /** Whether resolution relied on a rebuilt xref or a mismatched entry. */
+  readonly isRecoveredReference: (ref: PdfRef) => boolean;
 
   /** Get the document catalog */
   getCatalog(): PdfDict | null;
@@ -431,6 +438,36 @@ export class DocumentParser {
   ): ParsedDocument {
     // Object cache: "objNum genNum" -> PdfObject (null = known-unparseable)
     const cache = new Map<string, PdfObject | null>();
+    const mismatchedRefs = new Set<string>();
+    const isRecoveredReference = (ref: PdfRef): boolean =>
+      (recoveredViaBruteForce && xref.has(ref.objectNumber)) || mismatchedRefs.has(ref.toString());
+
+    // Keep lenient recovery. A caller choosing a new resource needs to know
+    // whether it would be copying a reference to a different object.
+    const checkHeader = (ref: PdfRef, generation: number, result: IndirectObject): void => {
+      if (
+        ref.objectNumber !== result.objNum ||
+        ref.generation !== result.genNum ||
+        generation !== ref.generation
+      ) {
+        mismatchedRefs.add(ref.toString());
+      }
+    };
+
+    const checkSlot = (
+      ref: PdfRef,
+      stream: number,
+      index: number,
+      parser: ObjectStreamParser,
+    ): void => {
+      if (
+        ref.generation !== 0 ||
+        parser.getObjectNumber(index) !== ref.objectNumber ||
+        isRecoveredReference(PdfRef.of(stream))
+      ) {
+        mismatchedRefs.add(ref.toString());
+      }
+    };
 
     const lenient = this.options.lenient ?? true;
 
@@ -536,7 +573,9 @@ export class DocumentParser {
 
         if (entry.type === "uncompressed") {
           const parser = new IndirectObjectParser(this.scanner);
-          lengthObj = parser.parseObjectAt(entry.offset).value;
+          const result = parser.parseObjectAt(entry.offset);
+          checkHeader(ref, entry.generation, result);
+          lengthObj = result.value;
         } else {
           // Compressed: load from object stream
           // Object streams themselves must be uncompressed (per PDF spec 7.5.7)
@@ -549,6 +588,7 @@ export class DocumentParser {
             if (!objStreamParser) {
               const parser = new IndirectObjectParser(this.scanner);
               const streamResult = parser.parseObjectAt(streamEntry.offset);
+              checkHeader(PdfRef.of(entry.streamObjNum), streamEntry.generation, streamResult);
 
               if (streamResult.value instanceof PdfStream) {
                 objStreamParser = new ObjectStreamParser(streamResult.value);
@@ -559,6 +599,7 @@ export class DocumentParser {
 
             if (objStreamParser) {
               lengthObj = objStreamParser.getObject(entry.indexInStream);
+              checkSlot(ref, entry.streamObjNum, entry.indexInStream, objStreamParser);
             }
           }
         }
@@ -674,6 +715,7 @@ export class DocumentParser {
             const parser = new IndirectObjectParser(this.scanner, lengthResolver, recoveryOptions);
 
             const result = parser.parseObjectAt(entry.offset);
+            checkHeader(ref, entry.generation, result);
 
             // Verify generation matches
             if (result.genNum !== ref.generation) {
@@ -713,6 +755,7 @@ export class DocumentParser {
             }
 
             obj = streamParser.getObject(entry.indexInStream);
+            checkSlot(ref, entry.streamObjNum, entry.indexInStream, streamParser);
 
             // Objects in object streams don't need individual decryption
             // because the stream itself was decrypted
@@ -870,6 +913,7 @@ export class DocumentParser {
 
       // Object access
       getObject,
+      isRecoveredReference,
       getCatalog,
       getPageCount,
       getPages,

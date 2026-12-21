@@ -95,6 +95,35 @@ function createMinimalPdf(options: {
 }
 
 describe("DocumentParser", () => {
+  it.each([
+    { container: 2, slot: 4, generation: 0, mismatch: false },
+    { container: 2, slot: 5, generation: 0, mismatch: true },
+    { container: 3, slot: 4, generation: 0, mismatch: true },
+    { container: 2, slot: 4, generation: 1, mismatch: true },
+  ])(
+    "records compressed reference mismatches even on a length lookup %j",
+    ({ container, slot, generation, mismatch }) => {
+      const input = createMinimalPdf({
+        version: "1.7",
+        objects: [
+          { objNum: 1, content: "<< /Type /Catalog >>" },
+          {
+            objNum: container,
+            content: `<< /Type /ObjStm /N 1 /First 4 /Length 5 >>\nstream\n${slot} 0 3\nendstream`,
+          },
+          { objNum: 3, content: `<< /Length 4 ${generation} R >>\nstream\nabc\nendstream` },
+        ],
+      });
+      const doc = new DocumentParser(new Scanner(input)).parse();
+      const ref = PdfRef.of(4, generation);
+
+      doc.xref.set(4, { type: "compressed", streamObjNum: 2, indexInStream: 0 });
+      expect(doc.getObject(PdfRef.of(3))).toBeInstanceOf(PdfStream);
+      expect(doc.isRecoveredReference(ref)).toBe(mismatch);
+      expect(doc.getObject(ref)).toMatchObject({ type: "number", value: 3 });
+    },
+  );
+
   describe("parseHeader", () => {
     it("parses standard header at byte 0", () => {
       const bytes = createMinimalPdf({ version: "1.7" });

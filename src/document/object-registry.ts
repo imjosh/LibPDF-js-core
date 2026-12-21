@@ -46,7 +46,10 @@ export class ObjectRegistry {
    *
    * @param xref - The xref table from parsing (used to determine next object number)
    */
-  constructor(xref?: Map<number, XRefEntry>) {
+  constructor(
+    xref?: Map<number, XRefEntry>,
+    readonly isRecoveredReference: (ref: PdfRef) => boolean = () => false,
+  ) {
     if (xref && xref.size > 0) {
       this._nextObjNum = max(xref.keys()) + 1;
     } else {

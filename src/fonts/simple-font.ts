@@ -26,7 +26,8 @@ import { PdfNumber } from "#src/objects/pdf-number.ts";
 
 import { parseEmbeddedProgram } from "./embedded-parser";
 import { DifferencesEncoding } from "./encodings/differences";
-import type { FontEncoding } from "./encodings/encoding";
+import { type FontEncoding, SimpleEncoding } from "./encodings/encoding";
+import { glyphToUnicode } from "./encodings/glyph-list";
 import { MacRomanEncoding } from "./encodings/mac-roman";
 import { StandardEncoding } from "./encodings/standard";
 import { SymbolEncoding } from "./encodings/symbol";
@@ -43,6 +44,9 @@ import {
 import type { ToUnicodeMap } from "./to-unicode";
 
 export type SimpleFontSubtype = "TrueType" | "Type1" | "Type3" | "MMType1";
+
+/** Codes with known advances, or built-in metrics for the whole font. */
+export type AppearanceWidths = "standard" | ReadonlySet<number>;
 
 const isSimpleFontSubtype = (subtype: unknown): subtype is SimpleFontSubtype => {
   return (
@@ -220,6 +224,102 @@ export class SimpleFont extends PdfFont {
    */
   encodeText(text: string): number[] {
     return this.encoding.encode(text);
+  }
+
+  /**
+   * Check the glyph drawn by a Standard 14 appearance against the code used
+   * for layout. Keep the permissive decoder separate from this decision.
+   * Undefined means that the mapping or advance is uncertain.
+   */
+  getAppearanceCode(unicode: number, widths: AppearanceWidths): number | "missing" | undefined {
+    if (this.metricsBase !== "built-in" && this.metricsBase !== "WinAnsi") {
+      return undefined;
+    }
+
+    const measured = this.encoding.getCode(unicode);
+
+    if (measured === undefined || measured < 0 || measured > 255 || !Number.isInteger(measured)) {
+      return undefined;
+    }
+
+    const zapf = this.baseFontName === "ZapfDingbats";
+    const winAnsi = this.metricsBase === "WinAnsi";
+    const differences = this.encoding instanceof DifferencesEncoding ? this.encoding : null;
+    const override = differences?.getOverrideGlyphName(measured);
+    let code = measured;
+    let glyph = unicodeToGlyphName(unicode);
+
+    if (zapf) {
+      if (this.encoding !== ZapfDingbatsEncoding.instance) {
+        return undefined;
+      }
+
+      glyph = ZapfDingbatsEncoding.instance.getGlyphName(code);
+    } else if (override !== undefined && glyphToUnicode(override) === unicode) {
+      glyph = override;
+    } else if (!winAnsi) {
+      // A Type 1 encoding dictionary without /BaseEncoding starts from
+      // the font's built-in encoding (ISO 32000-2 §9.6.5.1, Table 112).
+      const standard = StandardEncoding.instance.getCode(unicode);
+
+      if (standard === undefined || differences?.getOverrideGlyphName(standard) === ".notdef") {
+        return "missing";
+      }
+
+      if (differences?.getOverrideGlyphName(standard) !== undefined) {
+        return undefined;
+      }
+
+      code = standard;
+    } else {
+      if (override === ".notdef") {
+        return "missing";
+      }
+
+      // Preserve the guarded WinAnsi writer for named encodings. An
+      // unmodified slot in a custom encoding cannot establish that policy.
+      if (override !== undefined || (differences && code !== unicode)) {
+        return undefined;
+      }
+
+      // WinAnsi uses space and hyphen at A0 and AD, while our metrics use
+      // nbspace and softhyphen (ISO 32000-2, Annex D.2, Table D.2).
+      if (code === 0xa0 || code === 0xad) {
+        return undefined;
+      }
+
+      if (glyph === "bullet") {
+        code = 0x95;
+      }
+    }
+
+    if (!glyph) {
+      return undefined;
+    }
+
+    const advance = getStandard14GlyphWidth(this.baseFontName, glyph);
+
+    if (typeof advance !== "number") {
+      return undefined;
+    }
+
+    // Courier's fixed advance is available for any name. Check the shared
+    // Latin repertoire with a font that actually lists its glyphs.
+    if (
+      this.baseFontName.startsWith("Courier") &&
+      getStandard14GlyphWidth("Helvetica", glyph) === undefined
+    ) {
+      return undefined;
+    }
+
+    // Both codes must have an explicit advance if /Widths is present.
+    if (widths !== "standard" && (!widths.has(code) || !widths.has(measured))) {
+      return undefined;
+    }
+
+    const drawnWidth = widths === "standard" ? advance : this.getWidth(code);
+
+    return drawnWidth === this.getWidth(measured) ? code : undefined;
   }
 
   /**
@@ -460,5 +560,18 @@ const ENCODING_MAP: Record<string, FontEncoding> = {
  * Get encoding by name.
  */
 function getEncodingByName(name: string): FontEncoding {
-  return ENCODING_MAP[name] ?? WinAnsiEncoding.instance;
+  if (Object.hasOwn(ENCODING_MAP, name)) {
+    return ENCODING_MAP[name];
+  }
+
+  // Inherited properties used to throw at the first encoding operation.
+  // Do not give those names the coverage of a fallback encoding.
+  return name in ENCODING_MAP ? invalidEncoding : WinAnsiEncoding.instance;
 }
+
+class InvalidEncoding extends SimpleEncoding {
+  readonly name = "Invalid";
+  protected readonly toUnicode = [];
+}
+
+const invalidEncoding = new InvalidEncoding();
