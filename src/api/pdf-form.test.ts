@@ -2,6 +2,7 @@ import type { FieldOptions, PDFForm } from "#src/api/pdf-form";
 import type { FormField, TerminalField } from "#src/document/forms/fields/base";
 import type { CheckboxField } from "#src/document/forms/fields/checkbox-field";
 import type { RadioField } from "#src/document/forms/fields/radio-field";
+import { FieldFlags } from "#src/document/forms/fields/types";
 import { helveticaDifferences, type1Font } from "#src/fonts/test-helpers";
 import { hexToBytes } from "#src/helpers/buffer";
 import { grayscale } from "#src/helpers/colors";
@@ -353,6 +354,204 @@ describe("PDFForm", () => {
       // After reset, appearances are regenerated so needsAppearanceUpdate is false
       const fields = form!.getFields() as TerminalField[];
       expect(fields.every(f => !f.needsAppearanceUpdate)).toBe(true);
+    });
+  });
+
+  describe("button resets", () => {
+    function appearanceData(field: TerminalField) {
+      return field.getWidgets().map(widget => ({
+        on: widget.getNormalAppearance(widget.getOnValue()!)!.getDecodedData(),
+        off: widget.getNormalAppearance("Off")!.getDecodedData(),
+      }));
+    }
+
+    async function expectReset(
+      pdf: PDF,
+      field: CheckboxField | RadioField,
+      reset: () => void,
+      defaultValue: string | undefined,
+      states: string[],
+    ) {
+      const value = defaultValue === undefined ? undefined : PdfName.of(defaultValue);
+      const appearances = appearanceData(field);
+      const flags = field.flags;
+
+      function check(button: CheckboxField | RadioField) {
+        expect(button.acroField().get("DV")).toBe(value);
+        expect(button.acroField().get("V")).toBe(value);
+        expect(button.getValue()).toBe(defaultValue ?? (button.type === "checkbox" ? "Off" : null));
+        expect(button.getWidgets().map(widget => widget.appearanceState)).toEqual(states);
+        expect(appearanceData(button)).toEqual(appearances);
+        expect(button.flags).toBe(flags);
+      }
+
+      reset();
+      check(field);
+
+      const reopened = await PDF.load(await pdf.save());
+      const form = reopened.getForm()!;
+
+      check(
+        field.type === "checkbox" ? form.getCheckbox(field.name)! : form.getRadioGroup(field.name)!,
+      );
+    }
+
+    it("turns off a checked box without a default", async () => {
+      const pdf = PDF.create();
+      const page = pdf.addPage();
+      const field = pdf.getOrCreateForm().createCheckbox("agree");
+
+      page.drawField(field, { x: 100, y: 700, width: 16, height: 16 });
+      field.check();
+      expect(field.getWidgets()[0].appearanceState).toBe("Yes");
+
+      await expectReset(pdf, field, () => field.resetValue(), undefined, ["Off"]);
+    });
+
+    it("restores an explicit Off default on a read-only checkbox", async () => {
+      const pdf = PDF.create();
+      const page = pdf.addPage();
+      const form = pdf.getOrCreateForm();
+      const field = form.createCheckbox("agree");
+
+      page.drawField(field, { x: 100, y: 700, width: 16, height: 16 });
+      field.acroField().set("DV", PdfName.of("Off"));
+      field.check();
+      field.acroField().set("Ff", PdfNumber.of(FieldFlags.READ_ONLY));
+      expect(field.getWidgets()[0].appearanceState).toBe("Yes");
+
+      await expectReset(pdf, field, () => form.resetAll(), "Off", ["Off"]);
+    });
+
+    it("checks an unchecked box with a checked default", async () => {
+      const pdf = PDF.create();
+      const page = pdf.addPage();
+      const field = pdf.getOrCreateForm().createCheckbox("agree", { defaultChecked: true });
+
+      page.drawField(field, { x: 100, y: 700, width: 16, height: 16 });
+      field.uncheck();
+      expect(field.getWidgets()[0].appearanceState).toBe("Off");
+
+      await expectReset(pdf, field, () => field.resetValue(), "Yes", ["Yes"]);
+    });
+
+    it("preserves a checked appearance when no widget has the default on-state", async () => {
+      const pdf = PDF.create();
+      const page = pdf.addPage();
+      const field = pdf.getOrCreateForm().createCheckbox("agree", { defaultChecked: true });
+
+      page.drawField(field, { x: 100, y: 700, width: 16, height: 16 });
+      field.acroField().set("DV", PdfName.of("Agree"));
+      field.acroField().set("V", PdfName.of("Agree"));
+      expect(field.getWidgets()[0].appearanceState).toBe("Yes");
+
+      await expectReset(pdf, field, () => field.resetValue(), "Agree", ["Yes"]);
+    });
+
+    it("restores a custom checked default only on matching widgets", async () => {
+      const pdf = PDF.create();
+      const page = pdf.addPage();
+      const form = pdf.getOrCreateForm();
+      const field = form.createCheckbox("agree", { defaultChecked: true });
+
+      for (const y of [700, 670, 640]) {
+        page.drawField(field, { x: 100, y, width: 16, height: 16 });
+      }
+
+      for (const widget of field.getWidgets().slice(0, 2)) {
+        const normal = widget.dict.getDict("AP")!.getDict("N")!;
+
+        normal.set("Agree", normal.get("Yes")!);
+        normal.delete("Yes");
+      }
+
+      field.acroField().set("DV", PdfName.of("Agree"));
+      field.setValue("Yes");
+      expect(field.getWidgets().map(widget => widget.appearanceState)).toEqual([
+        "Off",
+        "Off",
+        "Yes",
+      ]);
+
+      await expectReset(pdf, field, () => form.resetAll(), "Agree", ["Agree", "Agree", "Off"]);
+    });
+
+    function createContactGroup(options: string[], defaultValue?: string) {
+      const pdf = PDF.create();
+      const page = pdf.addPage();
+      const form = pdf.getOrCreateForm();
+      const field = form.createRadioGroup("contact", { options, defaultValue });
+
+      for (const [i, option] of options.entries()) {
+        page.drawField(field, { x: 100, y: 700 - i * 30, width: 16, height: 16, option });
+      }
+
+      field.setValue("phone");
+      expect(field.getValue()).toBe("phone");
+      expect(field.getWidgets().map(widget => widget.appearanceState)).toEqual(
+        options.map(option => (option === "phone" ? "phone" : "Off")),
+      );
+
+      return { pdf, form, field };
+    }
+
+    it("switches radio widgets back to the default selection", async () => {
+      const { pdf, field } = createContactGroup(["email", "phone"], "email");
+
+      await expectReset(pdf, field, () => field.resetValue(), "email", ["email", "Off"]);
+    });
+
+    it("clears a read-only radio group without a default", async () => {
+      const { pdf, form, field } = createContactGroup(["email", "phone"]);
+
+      field.acroField().set("Ff", PdfNumber.of(field.flags | FieldFlags.READ_ONLY));
+
+      await expectReset(pdf, field, () => form.resetAll(), undefined, ["Off", "Off"]);
+    });
+
+    it("selects all matching radios with RadiosInUnison", async () => {
+      const { pdf, form, field } = createContactGroup(["email", "email", "phone"], "email");
+
+      field.acroField().set("Ff", PdfNumber.of(field.flags | FieldFlags.RADIOS_IN_UNISON));
+
+      await expectReset(pdf, field, () => form.resetAll(), "email", ["email", "email", "Off"]);
+    });
+
+    it("selects the first matching radio when none is on without RadiosInUnison", async () => {
+      const { pdf, form, field } = createContactGroup(["email", "email", "phone"], "email");
+
+      await expectReset(pdf, field, () => form.resetAll(), "email", ["email", "Off", "Off"]);
+    });
+
+    it("preserves a later radio selected by an indirect appearance state", async () => {
+      const { pdf, field } = createContactGroup(["email", "email", "phone"], "email");
+      const widgets = field.getWidgets();
+
+      field.acroField().set("V", PdfName.of("email"));
+      widgets[1].dict.set("AS", pdf.context.registry.register(PdfName.of("email")));
+      widgets[2].setAppearanceState("Off");
+
+      await expectReset(pdf, field, () => field.resetValue(), "email", ["Off", "email", "Off"]);
+    });
+
+    it.each([
+      { states: ["Off", "email", "Off", "Off"] },
+      { states: ["Off", "email", "email", "Off"] },
+    ])("keeps only the first active radio matching the default in $states", async ({ states }) => {
+      const { pdf, field } = createContactGroup(["email", "email", "email", "phone"], "email");
+
+      field.acroField().set("V", PdfName.of("email"));
+
+      for (const [i, widget] of field.getWidgets().entries()) {
+        widget.setAppearanceState(states[i]);
+      }
+
+      await expectReset(pdf, field, () => field.resetValue(), "email", [
+        "Off",
+        "email",
+        "Off",
+        "Off",
+      ]);
     });
   });
 
