@@ -65,6 +65,25 @@ export class CheckboxField extends TerminalField {
   }
 
   /**
+   * Restore the default and check every widget with that on-value.
+   */
+  override resetValue(): void {
+    super.resetValue();
+
+    const value = this.getValue();
+    const widgets = this.getWidgets();
+
+    // Keep the existing display if the default has no corresponding appearance.
+    if (value !== "Off" && !widgets.some(widget => widget.getOnValue() === value)) {
+      return;
+    }
+
+    for (const widget of widgets) {
+      widget.setAppearanceState(widget.getOnValue() === value ? value : "Off");
+    }
+  }
+
+  /**
    * Check if currently checked.
    */
   isChecked(): boolean {

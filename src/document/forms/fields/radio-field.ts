@@ -7,6 +7,7 @@
 import { PdfName } from "#src/objects/pdf-name";
 import { PdfString } from "#src/objects/pdf-string";
 
+import type { WidgetAnnotation } from "../widget-annotation";
 import { TerminalField } from "./base";
 import { FieldFlags } from "./types";
 
@@ -62,6 +63,34 @@ export class RadioField extends TerminalField {
     }
 
     return null;
+  }
+
+  /**
+   * Restore the default selection, respecting RadiosInUnison for repeated on-values.
+   */
+  override resetValue(): void {
+    super.resetValue();
+
+    const value = this.getValue() ?? "Off";
+    const widgets = this.getWidgets();
+    const inUnison = this.radiosInUnison;
+
+    let selected: WidgetAnnotation | undefined;
+
+    if (!inUnison && value !== "Off") {
+      // A shared on-value can't identify a single widget. Prefer the first active match.
+      const resolve = this.registry.resolve.bind(this.registry);
+      const matches = widgets.filter(widget => widget.getOnValue() === value);
+
+      selected =
+        matches.find(widget => widget.dict.getName("AS", resolve)?.value === value) ?? matches[0];
+    }
+
+    for (const widget of widgets) {
+      const active = inUnison ? widget.getOnValue() === value : widget === selected;
+
+      widget.setAppearanceState(active ? value : "Off");
+    }
   }
 
   /**
