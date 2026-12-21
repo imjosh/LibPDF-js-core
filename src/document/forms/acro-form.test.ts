@@ -118,6 +118,24 @@ describe("AcroForm", () => {
       expect(form.signatureFlags).toBe(7);
     });
 
+    it.each([
+      { value: -1, indirect: false },
+      { value: -1, indirect: true },
+      { value: -2147483645, indirect: false },
+      { value: -2147483645, indirect: true },
+      { value: 0x80000003, indirect: true },
+    ])("leaves $value alone when its bits are set (indirect $indirect)", ({ value, indirect }) => {
+      const pdf = PDF.create();
+      const form = pdf.getOrCreateForm().acroForm();
+      const number = PdfNumber.of(value);
+      const entry = indirect ? pdf.register(number) : number;
+      form.getDict().set("SigFlags", entry);
+
+      form.addSignatureFlags(SignatureFlags.SIGNATURES_EXIST | SignatureFlags.APPEND_ONLY);
+
+      expect(form.getDict().get("SigFlags")).toBe(entry);
+    });
+
     it("keeps the unsigned value when the high bit is set", () => {
       const form = PDF.create().getOrCreateForm().acroForm();
       form.getDict().set("SigFlags", PdfNumber.of(0x80000000));
