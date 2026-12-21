@@ -156,12 +156,12 @@ export class AcroForm implements AcroFormLike {
     const current = this.signatureFlags;
 
     // JavaScript's bitwise OR returns a signed integer. /SigFlags is unsigned.
-    const signed = current | flags;
-    const updated = signed >>> 0;
+    const signedValue = current | flags;
+    const updated = signedValue >>> 0;
 
     // Leave the dictionary untouched (and unmodified for incremental saves)
     // when every bit is already set, even if the file stored a signed value.
-    if (current === updated || current === signed) {
+    if (current === updated || current === signedValue) {
       return;
     }
 
