@@ -8,6 +8,7 @@
 import { Operator } from "#src/content/operators";
 import { concatBytes } from "#src/helpers/buffer";
 import { formatPdfNumber } from "#src/helpers/format";
+import { escapeLiteralString } from "#src/helpers/strings";
 
 import {
   type AnyOperation,
@@ -165,21 +166,11 @@ export class ContentStreamSerializer {
   }
 
   private static serializeLiteralString(value: Uint8Array): Uint8Array {
-    // Escape special characters in literal strings
-    const escaped: number[] = [0x28]; // (
-
-    for (const byte of value) {
-      if (byte === 0x28 || byte === 0x29 || byte === 0x5c) {
-        // ( ) \ need escaping
-        escaped.push(0x5c); // \
-      }
-
-      escaped.push(byte);
-    }
-
-    escaped.push(0x29); // )
-
-    return new Uint8Array(escaped);
+    return concatBytes([
+      new Uint8Array([0x28]), // (
+      escapeLiteralString(value),
+      new Uint8Array([0x29]), // )
+    ]);
   }
 }
 

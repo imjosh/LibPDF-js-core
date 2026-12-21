@@ -271,9 +271,50 @@ describe("ContentStreamSerializer", () => {
 
       expect(decode(bytes)).toBe("(a\\\\b) Tj");
     });
+
+    it("escapes carriage return in literal strings", () => {
+      const op: ParsedOperation = {
+        operator: "Tj",
+        operands: [{ type: "string", value: encode("a\rb"), hex: false }],
+      };
+      const bytes = ContentStreamSerializer.serializeOperation(op);
+
+      expect(decode(bytes)).toBe("(a\\rb) Tj");
+    });
+
+    it("writes a line feed unescaped in literal strings", () => {
+      const op: ParsedOperation = {
+        operator: "Tj",
+        operands: [{ type: "string", value: encode("a\nb"), hex: false }],
+      };
+      const bytes = ContentStreamSerializer.serializeOperation(op);
+
+      expect(decode(bytes)).toBe("(a\nb) Tj");
+    });
   });
 
   describe("round-trip", () => {
+    it("keeps a carriage return through parse, serialize and parse", () => {
+      const { operations } = new ContentStreamParser(encode("(a\\rb) Tj")).parse();
+      const bytes = ContentStreamSerializer.serialize(operations);
+      const reparsed = new ContentStreamParser(bytes).parse();
+
+      expect(reparsed.operations).toEqual([
+        { operator: "Tj", operands: [{ type: "string", value: encode("a\rb"), hex: false }] },
+      ]);
+    });
+
+    it("keeps a carriage return and line feed through serialize and parse", () => {
+      const op: ParsedOperation = {
+        operator: "Tj",
+        operands: [{ type: "string", value: encode("a\r\nb"), hex: false }],
+      };
+      const bytes = ContentStreamSerializer.serialize([op]);
+      const reparsed = new ContentStreamParser(bytes).parse();
+
+      expect(reparsed.operations).toEqual([op]);
+    });
+
     it("parse -> serialize produces semantically equivalent result", () => {
       const original = "q 1 0 0 1 50 700 cm BT /F1 12 Tf (Hello) Tj ET Q";
       const parser = new ContentStreamParser(encode(original));
