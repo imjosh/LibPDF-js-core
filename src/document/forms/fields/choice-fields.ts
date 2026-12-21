@@ -185,11 +185,17 @@ export function readListBoxIndices(
 
 type MatchingRows = readonly number[];
 
-// A row can match one default by name and another by export. If all matches
-// are taken, look for a free row for one of the displaced defaults.
-function selectDefaultRow(candidates: MatchingRows, selected: Map<number, MatchingRows>): boolean {
+// A row can match one default by name and another by export. Moving an earlier
+// default to another of its rows can free a match, or keep a row that was
+// selected before the reset.
+function selectDefaultRow(
+  candidates: MatchingRows,
+  selected: Map<number, MatchingRows>,
+  previous: ReadonlySet<number>,
+): boolean {
   const pending = [candidates];
   const moves = new Map<MatchingRows, { index: number; replacement: MatchingRows }>();
+  let free: { index: number; rows: MatchingRows } | undefined;
 
   for (const current of pending) {
     for (const index of current) {
@@ -204,19 +210,25 @@ function selectDefaultRow(candidates: MatchingRows, selected: Map<number, Matchi
         continue;
       }
 
-      selected.set(index, current);
-      let move = moves.get(current);
-
-      while (move) {
-        selected.set(move.index, move.replacement);
-        move = moves.get(move.replacement);
+      if (!free || (previous.has(index) && !previous.has(free.index))) {
+        free = { index, rows: current };
       }
-
-      return true;
     }
   }
 
-  return false;
+  if (!free) {
+    return false;
+  }
+
+  selected.set(free.index, free.rows);
+  let move = moves.get(free.rows);
+
+  while (move) {
+    selected.set(move.index, move.replacement);
+    move = moves.get(move.replacement);
+  }
+
+  return true;
 }
 
 /**
@@ -328,6 +340,7 @@ export class ListBoxField extends TerminalField {
   private setIndices(indices: number[]): void {
     if (indices.length === 0) {
       this.dict.delete("I");
+
       return;
     }
 
@@ -350,7 +363,7 @@ export class ListBoxField extends TerminalField {
       return [];
     }
 
-    const previous = readListBoxIndices(this, resolve) ?? [];
+    const previous = new Set(readListBoxIndices(this, resolve));
     const byName = new Map<string, number[]>();
     const byExport = new Map<string, number[]>();
 
@@ -392,7 +405,7 @@ export class ListBoxField extends TerminalField {
       const candidates = named && count <= named.length ? named : byExport.get(text);
 
       // Partial indices would hide the rest of the restored /V from getValue().
-      if (!candidates || !selectDefaultRow(candidates, selected)) {
+      if (!candidates || !selectDefaultRow(candidates, selected, previous)) {
         return [];
       }
     }

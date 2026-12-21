@@ -179,6 +179,24 @@ describe("ListBoxField", () => {
     });
   });
 
+  it.each([{ defaults: ["A", "X"] }, { defaults: ["X", "A"] }])(
+    "keeps both selected rows when $defaults can be matched to them",
+    async ({ defaults }) => {
+      const { pdf, field } = createList();
+      const options = PdfArray.of(strings("X", "A"), strings("Y", "A"), strings("X", "B"));
+
+      field.acroField().set("Opt", options);
+      field.acroField().set("DV", strings(...defaults));
+      field.acroField().set("I", PdfArray.of(PdfNumber.of(0), PdfNumber.of(1)));
+      field.resetValue();
+
+      await checkBeforeAndAfterSave(pdf, list => {
+        expect(list.acroField().get("V")).toEqual(strings(...defaults));
+        expectSelection(list, [0, 1], ["X", "Y"], ["A", "A"]);
+      });
+    },
+  );
+
   it("reserves the only matching export when two rows have the same name", async () => {
     const { pdf, field } = createList();
 
