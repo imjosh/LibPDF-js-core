@@ -259,8 +259,8 @@ export class SimpleFont extends PdfFont {
     } else if (override !== undefined && glyphToUnicode(override) === unicode) {
       glyph = override;
     } else if (!winAnsi) {
-      // A Type 1 encoding dictionary without /BaseEncoding starts from
-      // the font's built-in encoding (ISO 32000-2 §9.6.5.1, Table 112).
+      // Without /BaseEncoding, an unembedded nonsymbolic font starts from
+      // StandardEncoding (ISO 32000-2 §9.6.5.1, Table 112).
       const standard = StandardEncoding.instance.getCode(unicode);
 
       if (standard === undefined || differences?.getOverrideGlyphName(standard) === ".notdef") {

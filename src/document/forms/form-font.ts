@@ -515,14 +515,14 @@ function getAppearanceWidths(
     const encoding = dict.get("Encoding", cached);
     const named = encoding instanceof PdfName && encoding.value === "WinAnsiEncoding";
 
-    // Without a base, an encoding dictionary starts from the font's built-in encoding.
-    const builtIn =
-      encoding instanceof PdfDict &&
-      (encoding.get("BaseEncoding", cached) ?? PdfNull.instance) === PdfNull.instance;
+    const base = encoding instanceof PdfDict ? encoding.get("BaseEncoding", cached) : null;
+
+    // An encoding dictionary without a base starts from StandardEncoding here.
+    const hasNoBase = base === undefined || base === PdfNull.instance;
 
     // Parsing also yields WinAnsi for an unknown name, or for a WinAnsi base
     // with no differences. Neither declares named WinAnsi.
-    if (!named && !builtIn) {
+    if (!named && !hasNoBase) {
       return null;
     }
   }

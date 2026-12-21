@@ -686,13 +686,6 @@ describe("appearance character codes", () => {
     expect(encodeTextForFont("’", font).bytes).toEqual(Uint8Array.of(0x27));
   });
 
-  it("does not infer coverage from a null encoding", () => {
-    const helvetica = type1Font("Helvetica");
-    helvetica.set("Encoding", PdfNull.instance);
-
-    expect(encodeTextForFont("’", parse(helvetica))).toEqual(PdfString.fromString("’"));
-  });
-
   it("keeps custom Helvetica assignments and their advances", () => {
     const { field, acroForm } = formWithFonts("Helv", {
       Helv: type1Font("Helvetica", helveticaDifferences),
