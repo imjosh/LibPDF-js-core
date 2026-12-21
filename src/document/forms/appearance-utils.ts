@@ -730,7 +730,9 @@ export function encodeTextForFont(text: string, font: FormFont): PdfString {
     return PdfString.fromBytes(font.encodeTextToBytes(text));
   }
 
-  return PdfString.fromString(text);
+  const bytes = font.tryEncodeWinAnsiAppearance(text);
+
+  return bytes ? new PdfString(bytes) : PdfString.fromString(text);
 }
 
 /**
