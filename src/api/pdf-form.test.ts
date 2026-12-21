@@ -1,4 +1,5 @@
-import type { TerminalField } from "#src/document/forms/fields";
+import type { FormField, TerminalField } from "#src/document/forms/fields";
+import { hexToBytes } from "#src/helpers/buffer";
 import { grayscale } from "#src/helpers/colors";
 import { parseRect } from "#src/helpers/rect";
 import { degrees } from "#src/helpers/rotations";
@@ -12,7 +13,7 @@ import { serializeObject } from "#src/writer/serializer";
 import { describe, expect, it } from "vitest";
 
 import { PDF } from "./pdf";
-import type { PDFForm } from "./pdf-form";
+import type { FieldOptions, PDFForm } from "./pdf-form";
 
 /**
  * Read the `Tf` operator from a field's first widget appearance, and the
@@ -467,6 +468,118 @@ describe("PDFForm", () => {
 });
 
 describe("Field Creation", () => {
+  describe("alternateName", () => {
+    async function checkFields(options: FieldOptions, check: (field: FormField) => void) {
+      const pdf = PDF.create();
+      const page = pdf.addPage();
+      const form = pdf.getOrCreateForm();
+      const choices = { ...options, options: ["A", "B"] };
+      const fields = [
+        form.createTextField("name", options),
+        form.createCheckbox("agree", options),
+        form.createRadioGroup("payment", choices),
+        form.createDropdown("country", choices),
+        form.createListbox("languages", choices),
+        form.createSignatureField("signature", options),
+      ];
+
+      for (const field of fields) {
+        check(field);
+      }
+
+      const [name, agree, payment, country, languages] = fields;
+      page.drawField(name, { x: 72, y: 700, width: 200, height: 18 });
+      page.drawField(agree, { x: 72, y: 670, width: 16, height: 16 });
+      page.drawField(payment, { x: 72, y: 640, width: 16, height: 16, option: "A" });
+      page.drawField(payment, { x: 72, y: 610, width: 16, height: 16, option: "B" });
+      page.drawField(country, { x: 72, y: 580, width: 200, height: 18 });
+      page.drawField(languages, { x: 72, y: 520, width: 200, height: 48 });
+
+      const saved = await PDF.load(await pdf.save());
+      const savedForm = saved.getForm()!;
+
+      for (const field of fields) {
+        check(savedForm.getField(field.name)!);
+      }
+    }
+
+    it.each([
+      ["Display", "FEFF 0044 0069 0073 0070 006C 0061 0079"],
+      [" ", "FEFF 0020"],
+      ["a(b)\\c", "FEFF 0061 0028 0062 0029 005C 0063"],
+      ["a\rb", "FEFF 0061 000D 0062"],
+      ["a\r\nb", "FEFF 0061 000D 000A 0062"],
+      ["þÿ", "FEFF 00FE 00FF"],
+      ["þÿAB", "FEFF 00FE 00FF 0041 0042"],
+      ["ï»¿x", "FEFF 00EF 00BB 00BF 0078"],
+      ["漢字🧪", "FEFF 6F22 5B57 D83E DDEA"],
+    ])("preserves %j on every field type", async (alternateName, hex) => {
+      const bytes = hexToBytes(hex);
+
+      await checkFields({ alternateName }, field => {
+        const tu = field.acroField().getString("TU");
+
+        expect(tu?.asString(), field.name).toBe(alternateName);
+        expect(tu?.bytes, field.name).toEqual(bytes);
+        expect(field.alternateName, field.name).toBe(alternateName);
+      });
+    });
+
+    it.each([
+      ["omitted", {}],
+      ["undefined", { alternateName: undefined }],
+      ["empty", { alternateName: "" }],
+    ] as const)("leaves /TU absent when the name is %s", async (_label, options) => {
+      await checkFields(options, field => {
+        expect(field.acroField().has("TU"), field.name).toBe(false);
+        expect(field.alternateName, field.name).toBeNull();
+      });
+    });
+
+    it("stores one description on the radio group for both widgets", async () => {
+      const pdf = PDF.create();
+      const page = pdf.addPage();
+      const group = pdf.getOrCreateForm().createRadioGroup("plan", {
+        options: ["A", "B"],
+        alternateName: "Choose a plan",
+      });
+
+      page.drawField(group, { x: 72, y: 700, width: 16, height: 16, option: "A" });
+      page.drawField(group, { x: 72, y: 670, width: 16, height: 16, option: "B" });
+
+      const saved = await PDF.load(await pdf.save());
+      const field = saved.getForm()!.getRadioGroup("plan")!;
+      const dict = field.acroField();
+
+      expect(dict.getString("T")?.asString()).toBe("plan");
+      expect(dict.has("TM")).toBe(false);
+      expect(dict.getString("TU")?.asString()).toBe("Choose a plan");
+      expect(field.alternateName).toBe("Choose a plan");
+
+      const widgets = field.getWidgets();
+      expect(widgets).toHaveLength(2);
+
+      for (const widget of widgets) {
+        expect(widget.dict.has("TU")).toBe(false);
+      }
+    });
+
+    it("uses the field name for lookup and filling", () => {
+      const form = PDF.create().getOrCreateForm();
+      const alternateName = "Applicant's full name";
+      const field = form.createTextField("applicantName", { alternateName });
+
+      expect(form.getField("applicantName")).toBe(field);
+      expect(form.getField(alternateName)).toBeUndefined();
+
+      const result = form.fill({ applicantName: "Alex Smith", [alternateName]: "Other" });
+
+      expect(result.filled).toEqual(["applicantName"]);
+      expect(result.skipped).toEqual([alternateName]);
+      expect(field.getValue()).toBe("Alex Smith");
+    });
+  });
+
   describe("createTextField", () => {
     it("creates a text field with default options", async () => {
       const pdf = PDF.create();
