@@ -272,23 +272,13 @@ function encryptStreamDict(stream: PdfStream, ctx: EncryptionContext): PdfStream
   return encrypted;
 }
 
-/**
- * Renumber a single PdfRef using the renumbering map.
- *
- * Returns a new PdfRef pointing at the mapped object number, or the original
- * ref if the object is not in the map (which should not happen for refs to
- * reachable objects, but is allowed defensively so unreachable trailing refs
- * don't crash the writer).
- */
-function renumberRef(ref: PdfRef, renumberMap: Map<number, number>): PdfRef {
-  const newNum = renumberMap.get(ref.objectNumber);
-
-  if (newNum === undefined) {
-    return ref;
-  }
-
-  return PdfRef.of(newNum, ref.generation);
+// A damaged document can reference multiple generations of one object number.
+// Each pair needs its own output number because the xref indexes by number alone.
+function refKey(ref: PdfRef): string {
+  return `${ref.objectNumber} ${ref.generation}`;
 }
+
+type RenumberMap = Map<string, { ref: PdfRef; object: PdfObject }>;
 
 /**
  * Recursively renumber indirect references inside an object onto the new
@@ -301,15 +291,9 @@ function renumberRef(ref: PdfRef, renumberMap: Map<number, number>): PdfRef {
  * in-memory `PDF` instance may be reused after `save()`, and mutating its
  * objects would corrupt subsequent operations.
  */
-function renumberRefs(obj: PdfObject, renumberMap: Map<number, number>): PdfObject {
+function renumberRefs(obj: PdfObject, renumberMap: RenumberMap): PdfObject {
   if (obj instanceof PdfRef) {
-    const newNum = renumberMap.get(obj.objectNumber);
-
-    if (newNum === undefined) {
-      return PdfNull.instance;
-    }
-
-    return PdfRef.of(newNum, obj.generation);
+    return renumberMap.get(refKey(obj))?.ref ?? PdfNull.instance;
   }
 
   if (obj instanceof PdfStream) {
@@ -377,7 +361,7 @@ function collectReachableRefs(
     const obj = stack.pop()!;
 
     if (obj instanceof PdfRef) {
-      const key = `${obj.objectNumber} ${obj.generation}`;
+      const key = refKey(obj);
 
       if (visited.has(key)) {
         continue;
@@ -461,37 +445,35 @@ export function writeComplete(registry: ObjectRegistry, options: WriteOptions): 
   //
   // Compaction also avoids embedding a record of how many objects the PDF
   // used to have before garbage collection.
-  const renumberMap = new Map<number, number>();
+  const renumberMap: RenumberMap = new Map();
   let nextNum = 1;
 
-  for (const [ref] of registry.entries()) {
-    const key = `${ref.objectNumber} ${ref.generation}`;
+  for (const [ref, object] of registry.entries()) {
+    const key = refKey(ref);
 
     if (!reachableKeys.has(key)) {
       continue;
     }
 
-    renumberMap.set(ref.objectNumber, nextNum++);
+    // After cache eviction the same pair can occur twice. Keep the last body,
+    // as the previous writer did when it recorded the last offset for a number.
+    const outputRef = renumberMap.get(key)?.ref ?? PdfRef.of(nextNum++, ref.generation);
+    renumberMap.set(key, { ref: outputRef, object });
   }
 
-  // Renumber trailer-level refs (Root / Info / Encrypt) onto the new numbering.
-  const renumberedRoot = renumberRef(options.root, renumberMap);
-  const renumberedInfo = options.info ? renumberRef(options.info, renumberMap) : undefined;
-  const renumberedEncrypt = options.encrypt ? renumberRef(options.encrypt, renumberMap) : undefined;
+  function trailerRef(ref: PdfRef): PdfRef {
+    return renumberMap.get(refKey(ref))?.ref ?? ref;
+  }
+
+  const renumberedRoot = trailerRef(options.root);
+  const renumberedInfo = options.info ? trailerRef(options.info) : undefined;
+  const renumberedEncrypt = options.encrypt ? trailerRef(options.encrypt) : undefined;
+  const encryptKey = options.encrypt ? refKey(options.encrypt) : undefined;
 
   // Write only reachable objects and record offsets
-  for (const [ref, obj] of registry.entries()) {
-    const key = `${ref.objectNumber} ${ref.generation}`;
-
-    if (!reachableKeys.has(key)) {
-      continue; // Skip orphan objects
-    }
-
-    const newObjectNumber = renumberMap.get(ref.objectNumber)!;
-    const newRef = PdfRef.of(newObjectNumber, ref.generation);
-
+  for (const [key, { ref, object }] of renumberMap) {
     // Prepare object (compress streams if needed)
-    let prepared = prepareObjectForWrite(obj, compress, threshold);
+    let prepared = prepareObjectForWrite(object, compress, threshold);
 
     // Renumber any indirect references inside this object onto the new
     // numbering before writing. Without this the body would still reference
@@ -502,20 +484,20 @@ export function writeComplete(registry: ObjectRegistry, options: WriteOptions): 
     // Skip encrypting the /Encrypt dictionary itself.
     // Encryption keys are derived from the object number, so we use the NEW
     // number — the saved PDF only knows about the new numbering.
-    if (options.securityHandler && options.encrypt && ref !== options.encrypt) {
+    if (options.securityHandler && encryptKey !== undefined && key !== encryptKey) {
       prepared = encryptObject(prepared, {
         handler: options.securityHandler,
-        objectNumber: newObjectNumber,
+        objectNumber: ref.objectNumber,
         generation: ref.generation,
       });
     }
 
-    offsets.set(newObjectNumber, {
+    offsets.set(ref.objectNumber, {
       offset: writer.position,
       generation: ref.generation,
     });
 
-    writeIndirectObject(writer, newRef, prepared);
+    writeIndirectObject(writer, ref, prepared);
   }
 
   // Record xref offset before writing it
