@@ -317,18 +317,35 @@ export function extractAppearanceStyle(stream: PdfStream): ExtractedAppearanceSt
 export function chooseAppearanceFont(
   text: string,
   candidates: Iterable<FormFont | null | undefined>,
+  preferred?: ReadonlySet<FormFont>,
 ): FormFont {
+  let replacing = false;
+
   for (const candidate of candidates) {
     if (!candidate) {
       continue;
     }
 
     if (isExistingFont(candidate)) {
-      if (candidate.canUseForAppearance(text)) {
-        return candidate;
+      if (!candidate.canUseForAppearance(text)) {
+        continue;
       }
 
-      continue;
+      const codes = candidate.getAppearanceCodes(text);
+
+      if (
+        (candidate.isZapfDingbats && preferred && !preferred.has(candidate)) ||
+        codes === "missing"
+      ) {
+        replacing = true;
+        continue;
+      }
+
+      if (replacing && !candidate.canReplaceAppearanceFont(codes)) {
+        continue;
+      }
+
+      return candidate;
     }
 
     if (isEmbeddedFont(candidate)) {
@@ -382,13 +399,15 @@ export function resolveAppearanceFont(
     candidates.push(daFont);
   }
 
+  const preferred = new Set(candidates);
+
   for (const availableFont of acroForm.getAvailableFonts()) {
     if (!candidates.includes(availableFont)) {
       candidates.push(availableFont);
     }
   }
 
-  return chooseAppearanceFont(text, candidates);
+  return chooseAppearanceFont(text, candidates, preferred);
 }
 
 /** Extract numeric value from a content token operand. */
@@ -730,9 +749,14 @@ export function encodeTextForFont(text: string, font: FormFont): PdfString {
     return PdfString.fromBytes(font.encodeTextToBytes(text));
   }
 
-  const bytes = font.tryEncodeWinAnsiAppearance(text);
+  const bytes = font.getAppearanceCodes(text);
 
-  return bytes ? new PdfString(bytes) : PdfString.fromString(text);
+  if (!(bytes instanceof Uint8Array)) {
+    return PdfString.fromString(text);
+  }
+
+  // A literal carriage return is read back as a line feed (§7.3.4.2).
+  return bytes.includes(13) ? PdfString.fromBytes(bytes) : new PdfString(bytes);
 }
 
 /**
