@@ -23,6 +23,8 @@ import { parseToUnicode, type ToUnicodeMap } from "#src/fonts/to-unicode";
 import type { RefResolver } from "#src/helpers/types";
 import { unicodeToGlyphName } from "#src/helpers/unicode";
 import { PdfDict } from "#src/objects/pdf-dict";
+import { PdfName } from "#src/objects/pdf-name";
+import { PdfNull } from "#src/objects/pdf-null";
 import { PdfRef } from "#src/objects/pdf-ref";
 import { PdfStream } from "#src/objects/pdf-stream";
 
@@ -506,21 +508,29 @@ function getAppearanceWidths(
     return null;
   }
 
-  // Parsing can also yield WinAnsi for an unknown name or an encoding
-  // dictionary with no differences. Neither declares named WinAnsi.
-  if (
-    font.getEncoding() === WinAnsiEncoding.instance &&
-    dict.getName("Encoding", ref => registry.getObject(ref))?.value !== "WinAnsiEncoding"
-  ) {
-    return null;
+  // parseSimpleFont already resolved these entries. Use only cached values.
+  const cached: RefResolver = ref => registry.getObject(ref);
+
+  if (font.getEncoding() === WinAnsiEncoding.instance) {
+    const encoding = dict.get("Encoding", cached);
+    const named = encoding instanceof PdfName && encoding.value === "WinAnsiEncoding";
+
+    // Without a base, an encoding dictionary starts from the font's built-in encoding.
+    const builtIn =
+      encoding instanceof PdfDict &&
+      (encoding.get("BaseEncoding", cached) ?? PdfNull.instance) === PdfNull.instance;
+
+    // Parsing also yields WinAnsi for an unknown name, or for a WinAnsi base
+    // with no differences. Neither declares named WinAnsi.
+    if (!named && !builtIn) {
+      return null;
+    }
   }
 
   if (!dict.has("Widths")) {
     return "standard";
   }
 
-  // parseSimpleFont already resolved the array and its entries. Use only cached values.
-  const cached: RefResolver = ref => registry.getObject(ref);
   const widths = dict.getArray("Widths", cached);
   const { firstChar, lastChar } = font;
 
