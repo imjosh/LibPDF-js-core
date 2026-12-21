@@ -4,6 +4,7 @@
  * PDF Reference: Section 12.7.4.4 "Choice Fields"
  */
 
+import type { RefResolver } from "#src/helpers/types";
 import { PdfArray } from "#src/objects/pdf-array";
 import { PdfName } from "#src/objects/pdf-name";
 import { PdfNumber } from "#src/objects/pdf-number";
@@ -15,9 +16,7 @@ import { type ChoiceOption, FieldFlags } from "./types";
 /**
  * Parse /Opt array for choice fields.
  */
-function parseChoiceOptions(
-  opt: ReturnType<import("#src/objects/pdf-dict").PdfDict["getArray"]>,
-): ChoiceOption[] {
+function parseChoiceOptions(opt: PdfArray | undefined, resolve?: RefResolver): ChoiceOption[] {
   if (!opt) {
     return [];
   }
@@ -25,12 +24,12 @@ function parseChoiceOptions(
   const options: ChoiceOption[] = [];
 
   for (let i = 0; i < opt.length; i++) {
-    const item = opt.at(i);
+    const item = opt.at(i, resolve);
 
     if (item instanceof PdfArray && item.length >= 2) {
       // [exportValue, displayText] pair
-      const exportVal = item.at(0);
-      const displayVal = item.at(1);
+      const exportVal = item.at(0, resolve);
+      const displayVal = item.at(1, resolve);
 
       options.push({
         value:
@@ -159,6 +158,67 @@ export class DropdownField extends TerminalField {
   }
 }
 
+/** Read /I without losing the identity of rows that share an export value. */
+export function readListBoxIndices(
+  field: ListBoxField,
+  resolve: RefResolver,
+): number[] | undefined {
+  const indices = field.acroField().getArray("I", resolve);
+
+  if (!indices?.length) {
+    return undefined;
+  }
+
+  const result: number[] = [];
+  const resolveIndex = field.isMultiSelect ? resolve : undefined;
+
+  for (let i = 0; i < indices.length; i++) {
+    const index = indices.at(i, resolveIndex);
+
+    if (index instanceof PdfNumber && index.isInteger()) {
+      result.push(index.value);
+    }
+  }
+
+  return result;
+}
+
+type MatchingRows = readonly number[];
+
+// A row can match one default by name and another by export. If all matches
+// are taken, look for a free row for one of the displaced defaults.
+function selectDefaultRow(candidates: MatchingRows, selected: Map<number, MatchingRows>): boolean {
+  const pending = [candidates];
+  const moves = new Map<MatchingRows, { index: number; replacement: MatchingRows }>();
+
+  for (const current of pending) {
+    for (const index of current) {
+      const occupant = selected.get(index);
+
+      if (occupant !== undefined) {
+        if (occupant !== candidates && !moves.has(occupant)) {
+          moves.set(occupant, { index, replacement: current });
+          pending.push(occupant);
+        }
+
+        continue;
+      }
+
+      selected.set(index, current);
+      let move = moves.get(current);
+
+      while (move) {
+        selected.set(move.index, move.replacement);
+        move = moves.get(move.replacement);
+      }
+
+      return true;
+    }
+  }
+
+  return false;
+}
+
 /**
  * List box field.
  */
@@ -199,7 +259,12 @@ export class ListBoxField extends TerminalField {
    * Get available options.
    */
   getOptions(): ChoiceOption[] {
-    return parseChoiceOptions(this.dict.getArray("Opt", this.registry.resolve.bind(this.registry)));
+    const resolve = this.registry.resolve.bind(this.registry);
+
+    return parseChoiceOptions(
+      this.dict.getArray("Opt", resolve),
+      this.isMultiSelect ? resolve : undefined,
+    );
   }
 
   /**
@@ -208,25 +273,13 @@ export class ListBoxField extends TerminalField {
    */
   getValue(): string[] {
     // /I (selection indices) takes precedence for multi-select
-    const indices = this.dict.getArray("I", this.registry.resolve.bind(this.registry));
+    const resolve = this.registry.resolve.bind(this.registry);
+    const indices = readListBoxIndices(this, resolve);
 
-    if (indices && indices.length > 0) {
+    if (indices) {
       const options = this.getOptions();
-      const result: string[] = [];
 
-      for (let i = 0; i < indices.length; i++) {
-        const idx = indices.at(i);
-
-        if (idx?.type === "number") {
-          const optIdx = idx.value;
-
-          if (optIdx >= 0 && optIdx < options.length) {
-            result.push(options[optIdx].value);
-          }
-        }
-      }
-
-      return result;
+      return indices.filter(i => i >= 0 && i < options.length).map(i => options[i].value);
     }
 
     // Fall back to /V
@@ -238,9 +291,10 @@ export class ListBoxField extends TerminalField {
 
     if (v instanceof PdfArray) {
       const result: string[] = [];
+      const resolveValue = this.isMultiSelect ? resolve : undefined;
 
       for (let i = 0; i < v.length; i++) {
-        const item = v.at(i);
+        const item = v.at(i, resolveValue);
 
         if (item instanceof PdfString) {
           result.push(item.asString());
@@ -261,6 +315,89 @@ export class ListBoxField extends TerminalField {
     }
 
     return [];
+  }
+
+  override resetValue(): void {
+    if (this.isMultiSelect) {
+      this.setIndices(this.getDefaultIndices());
+    }
+
+    super.resetValue();
+  }
+
+  private setIndices(indices: number[]): void {
+    if (indices.length === 0) {
+      this.dict.delete("I");
+      return;
+    }
+
+    this.dict.set("I", PdfArray.of(...indices.map(i => PdfNumber.of(i))));
+  }
+
+  private getDefaultIndices(): number[] {
+    const dv = this.getInheritable("DV");
+
+    if (!dv) {
+      return [];
+    }
+
+    const resolve = this.registry.resolve.bind(this.registry);
+    const opt = this.dict.getArray("Opt", resolve);
+    const options = parseChoiceOptions(opt, resolve);
+
+    // Skipping a malformed option shifts every subsequent row.
+    if (options.length !== opt?.length) {
+      return [];
+    }
+
+    const previous = readListBoxIndices(this, resolve) ?? [];
+    const byName = new Map<string, number[]>();
+    const byExport = new Map<string, number[]>();
+
+    // Prefer a selected row when the default alone cannot identify a duplicate.
+    for (const index of new Set([...previous, ...options.keys()])) {
+      const option = options[index];
+
+      if (!option) {
+        continue;
+      }
+
+      const named = byName.get(option.display) ?? [];
+      const exported = byExport.get(option.value) ?? [];
+
+      named.push(index);
+      exported.push(index);
+      byName.set(option.display, named);
+      byExport.set(option.value, exported);
+    }
+
+    const selected = new Map<number, MatchingRows>();
+    const occurrences = new Map<string, number>();
+    const items = dv instanceof PdfArray ? dv : PdfArray.of(dv);
+
+    for (let i = 0; i < items.length; i++) {
+      const item = items.at(i, resolve);
+
+      if (!(item instanceof PdfString)) {
+        return [];
+      }
+
+      const text = item.asString();
+      const count = (occurrences.get(text) ?? 0) + 1;
+      const named = byName.get(text);
+
+      occurrences.set(text, count);
+
+      // Use exports only for occurrences without a corresponding item name.
+      const candidates = named && count <= named.length ? named : byExport.get(text);
+
+      // Partial indices would hide the rest of the restored /V from getValue().
+      if (!candidates || !selectDefaultRow(candidates, selected)) {
+        return [];
+      }
+    }
+
+    return [...selected.keys()].sort((a, b) => a - b);
   }
 
   /**
@@ -306,11 +443,7 @@ export class ListBoxField extends TerminalField {
         .filter(i => i >= 0)
         .sort((a, b) => a - b);
 
-      if (indices.length > 0) {
-        this.dict.set("I", PdfArray.of(...indices.map(i => PdfNumber.of(i))));
-      } else {
-        this.dict.delete("I");
-      }
+      this.setIndices(indices);
     } else {
       this.dict.delete("I");
     }
