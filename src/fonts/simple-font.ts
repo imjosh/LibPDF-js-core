@@ -50,6 +50,13 @@ const isSimpleFontSubtype = (subtype: unknown): subtype is SimpleFontSubtype => 
   );
 };
 
+interface ParsedEncoding {
+  encoding: FontEncoding;
+  // Decoding defaults to WinAnsi for encoding dictionaries with no /BaseEncoding.
+  // Metrics still need to distinguish that case from explicit WinAnsi.
+  base?: "built-in" | "WinAnsi" | "other";
+}
+
 /**
  * SimpleFont handles single-byte encoded fonts (TrueType, Type1, Type3).
  */
@@ -84,6 +91,8 @@ export class SimpleFont extends PdfFont {
   /** Embedded font program (if available) */
   private readonly embeddedProgram: FontProgram | null;
 
+  private readonly metricsBase?: ParsedEncoding["base"];
+
   constructor(options: {
     subtype: SimpleFontSubtype;
     baseFontName: string;
@@ -94,6 +103,7 @@ export class SimpleFont extends PdfFont {
     toUnicodeMap?: ToUnicodeMap | null;
     descriptor?: FontDescriptor | null;
     embeddedProgram?: FontProgram | null;
+    metricsBase?: ParsedEncoding["base"];
   }) {
     super();
     this.subtype = options.subtype;
@@ -106,6 +116,7 @@ export class SimpleFont extends PdfFont {
     this._descriptor = options.descriptor ?? null;
     this.isStandard14 = isStandard14Font(this.baseFontName);
     this.embeddedProgram = options.embeddedProgram ?? null;
+    this.metricsBase = options.metricsBase;
   }
 
   /**
@@ -150,7 +161,7 @@ export class SimpleFont extends PdfFont {
       if (glyphName) {
         const width = getStandard14GlyphWidth(this.baseFontName, glyphName);
 
-        if (width !== undefined) {
+        if (typeof width === "number") {
           return width;
         }
       }
@@ -183,15 +194,25 @@ export class SimpleFont extends PdfFont {
    * Get the glyph name for a character code.
    */
   private getGlyphName(code: number): string | undefined {
-    // Get Unicode from encoding
-    const unicode = this.encoding.getUnicode(code);
+    if (this.metricsBase && this.encoding instanceof DifferencesEncoding) {
+      const name = this.encoding.getOverrideGlyphName(code);
 
-    if (unicode === undefined) {
-      return undefined;
+      if (name !== undefined) {
+        return name;
+      }
     }
 
-    // Map common Unicode to glyph names
-    return unicodeToGlyphName(unicode);
+    if (this.metricsBase === "built-in" && this.baseFontName === "ZapfDingbats") {
+      return ZapfDingbatsEncoding.instance.getGlyphName(code);
+    }
+
+    if (this.metricsBase === "WinAnsi" && this.baseFontName !== "ZapfDingbats") {
+      return WinAnsiEncoding.instance.getGlyphName(code);
+    }
+
+    const unicode = this.encoding.getUnicode(code);
+
+    return unicode === undefined ? undefined : unicodeToGlyphName(unicode);
   }
 
   /**
@@ -294,16 +315,15 @@ export function parseSimpleFont(
     }
   }
 
-  // Parse encoding
-  const encoding = parseEncoding(dict, options.resolver);
+  const { encoding, base } = parseEncoding(dict, options.resolver);
 
   // Parse FontDescriptor and embedded font program
   let descriptor: FontDescriptor | null = null;
   let embeddedProgram: FontProgram | null = null;
 
-  const fontDescriptor = dict.getDict("FontDescriptor", options.resolver);
+  const fontDescriptor = dict.get("FontDescriptor", options.resolver);
 
-  if (fontDescriptor) {
+  if (fontDescriptor?.type === "dict") {
     descriptor = FontDescriptor.parse(fontDescriptor);
 
     embeddedProgram = parseEmbeddedProgram(fontDescriptor, {
@@ -311,7 +331,21 @@ export function parseSimpleFont(
     });
   }
 
+  // A declared program may be unreadable, or its descriptor may be unresolved.
+  const unembedded =
+    fontDescriptor?.type === "dict"
+      ? !embeddedProgram &&
+        !["FontFile", "FontFile2", "FontFile3"].some(
+          key =>
+            fontDescriptor.has(key) && fontDescriptor.get(key, options.resolver)?.type !== "null",
+        )
+      : !dict.has("FontDescriptor") || fontDescriptor?.type === "null";
+
+  const useGlyphNames =
+    unembedded && subtype === "Type1" && baseFontName !== "Symbol" && !baseFontName.includes("+");
+
   return new SimpleFont({
+    metricsBase: useGlyphNames ? base : undefined,
     subtype,
     baseFontName,
     firstChar,
@@ -327,52 +361,65 @@ export function parseSimpleFont(
 /**
  * Parse encoding from font dictionary.
  */
-function parseEncoding(dict: PdfDict, resolver?: RefResolver): FontEncoding {
+function parseEncoding(dict: PdfDict, resolver?: RefResolver): ParsedEncoding {
   const encodingValue = dict.get("Encoding", resolver);
 
   if (!encodingValue) {
-    // Default encoding based on font type
-    const baseFontName = dict.getName("BaseFont", resolver)?.value ?? "";
+    const baseFontName = dict.getName("BaseFont", resolver)?.value;
+    const base = dict.has("Encoding") ? "other" : "built-in";
 
     if (baseFontName === "Symbol") {
-      return SymbolEncoding.instance;
+      return { encoding: SymbolEncoding.instance, base };
     }
 
     if (baseFontName === "ZapfDingbats") {
-      return ZapfDingbatsEncoding.instance;
+      return { encoding: ZapfDingbatsEncoding.instance, base };
     }
 
-    return StandardEncoding.instance;
+    return { encoding: StandardEncoding.instance, base };
   }
 
-  // Name encoding (e.g., /WinAnsiEncoding)
   if (encodingValue instanceof PdfName) {
-    return getEncodingByName(encodingValue.value);
+    return {
+      encoding: getEncodingByName(encodingValue.value),
+      base: explicitMetricsBase(encodingValue.value),
+    };
   }
 
-  // Dictionary encoding with /BaseEncoding and /Differences
   if (encodingValue instanceof PdfDict) {
     return parseEncodingDict(encodingValue, resolver);
   }
 
-  return WinAnsiEncoding.instance;
+  // A PDF null is equivalent to omission for metrics (ISO 32000-2 §7.3.9).
+  return {
+    encoding: WinAnsiEncoding.instance,
+    base: encodingValue.type === "null" ? "built-in" : "other",
+  };
 }
 
 /**
  * Parse encoding dictionary.
  */
-function parseEncodingDict(dict: PdfDict, resolver?: RefResolver): FontEncoding {
-  // Get base encoding
-  const baseEncodingName = dict.getName("BaseEncoding", resolver);
-  const baseEncoding = baseEncodingName
-    ? getEncodingByName(baseEncodingName.value)
-    : WinAnsiEncoding.instance;
+function parseEncodingDict(dict: PdfDict, resolver?: RefResolver): ParsedEncoding {
+  const baseValue = dict.get("BaseEncoding", resolver);
+  const name = baseValue?.type === "name" ? baseValue.value : undefined;
+  const baseEncoding = name === undefined ? WinAnsiEncoding.instance : getEncodingByName(name);
 
-  // Parse differences array
-  const differencesArray = dict.getArray("Differences", resolver);
+  const differencesValue = dict.get("Differences", resolver);
+  const differencesArray = differencesValue?.type === "array" ? differencesValue : undefined;
+
+  if (!differencesArray && dict.has("Differences") && differencesValue?.type !== "null") {
+    return { encoding: baseEncoding };
+  }
+
+  let base: ParsedEncoding["base"] = "built-in";
+
+  if (dict.has("BaseEncoding") && baseValue?.type !== "null") {
+    base = explicitMetricsBase(name);
+  }
 
   if (!differencesArray || differencesArray.length === 0) {
-    return baseEncoding;
+    return { encoding: baseEncoding, base };
   }
 
   // Convert array to [number, string, string, ...] format
@@ -381,16 +428,23 @@ function parseEncodingDict(dict: PdfDict, resolver?: RefResolver): FontEncoding 
   for (let i = 0; i < differencesArray.length; i++) {
     const item = differencesArray.at(i);
 
-    if (item) {
-      if (item instanceof PdfNumber || item instanceof PdfName) {
-        items.push(item.value);
-      }
+    if (item instanceof PdfNumber || item instanceof PdfName) {
+      items.push(item.value);
+      continue;
     }
+
+    // Skipping an entry can shift later names to different codes. Keep the
+    // existing decoder, but don't use those names to change the widths.
+    base = undefined;
   }
 
   const differences = DifferencesEncoding.parseDifferencesArray(items);
 
-  return new DifferencesEncoding(baseEncoding, differences);
+  return { encoding: new DifferencesEncoding(baseEncoding, differences), base };
+}
+
+function explicitMetricsBase(name: string | undefined): ParsedEncoding["base"] {
+  return name === "WinAnsiEncoding" ? "WinAnsi" : "other";
 }
 
 /** Map of encoding names to their implementations. */

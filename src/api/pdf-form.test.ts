@@ -1,4 +1,5 @@
 import type { CheckboxField, FormField, TerminalField } from "#src/document/forms/fields";
+import { helveticaDifferences, type1Font } from "#src/fonts/test-helpers";
 import { hexToBytes } from "#src/helpers/buffer";
 import { grayscale } from "#src/helpers/colors";
 import { parseRect } from "#src/helpers/rect";
@@ -1706,6 +1707,69 @@ describe("drawField", () => {
         "Field must be registered",
       );
       expect(snapshot(pdf, field)).toEqual(before);
+    });
+  });
+
+  describe.each(["Łukasz", "Lukasz"])("Helvetica layout for %s", name => {
+    function appearance(options: {
+      alignment: "center" | "right" | "left";
+      fontSize: number;
+      width: number;
+      height: number;
+      multiline?: boolean;
+    }): string {
+      const { alignment, fontSize, width, height, multiline = false } = options;
+      const pdf = PDF.create();
+      const page = pdf.addPage({ size: "letter" });
+      const form = pdf.getOrCreateForm();
+      const acroForm = form.acroForm();
+      const fonts = acroForm.getDefaultResources()!.getDict("Font")!;
+
+      fonts.set("Helv", pdf.register(type1Font("Helvetica", helveticaDifferences)));
+      acroForm.clearCache();
+
+      const field = form.createTextField("name", {
+        defaultValue: multiline ? `${name} A` : name,
+        alignment,
+        fontSize,
+        multiline,
+      });
+
+      page.drawField(field, { x: 100, y: 700, width, height });
+
+      const stream = field.getWidgets()[0].getNormalAppearance()!;
+
+      return new TextDecoder().decode(stream.getDecodedData());
+    }
+
+    it("centers text using glyph advances", () => {
+      const text = appearance({ alignment: "center", fontSize: 12, width: 100, height: 28 });
+
+      expect(Number(text.match(/([\d.]+) [\d.]+ Td/)?.[1])).toBeCloseTo(30.992, 3);
+    });
+
+    it("right-aligns text using glyph advances", () => {
+      const text = appearance({ alignment: "right", fontSize: 12, width: 100, height: 28 });
+
+      expect(Number(text.match(/([\d.]+) [\d.]+ Td/)?.[1])).toBeCloseTo(59.984, 3);
+    });
+
+    it("automatically sizes text to fit the field", () => {
+      const text = appearance({ alignment: "center", fontSize: 0, width: 48, height: 28 });
+
+      expect(Number(text.match(/([\d.]+) Tf/)?.[1])).toBe(13.8);
+    });
+
+    it("wraps the last word onto a second line", () => {
+      const text = appearance({
+        alignment: "left",
+        fontSize: 12,
+        width: 52,
+        height: 60,
+        multiline: true,
+      });
+
+      expect(text.match(/\bTj\b/g)).toHaveLength(2);
     });
   });
 

@@ -6,6 +6,8 @@
  * characters instead of control characters.
  */
 
+import { unicodeToGlyphName } from "#src/helpers/unicode";
+
 import { SimpleEncoding } from "./encoding.ts";
 
 const WIN_ANSI_TO_UNICODE: (number | undefined)[] = [
@@ -278,6 +280,21 @@ const WIN_ANSI_TO_UNICODE: (number | undefined)[] = [
 export class WinAnsiEncoding extends SimpleEncoding {
   readonly name = "WinAnsiEncoding";
   protected readonly toUnicode = WIN_ANSI_TO_UNICODE;
+
+  getGlyphName(code: number): string | undefined {
+    // Supply florin and OE here and retain the existing fallback for other missing names.
+    if (code === 131) {
+      return "florin";
+    }
+
+    if (code === 140) {
+      return "OE";
+    }
+
+    const unicode = this.getUnicode(code);
+
+    return unicode === undefined ? undefined : unicodeToGlyphName(unicode);
+  }
 
   private static _instance: WinAnsiEncoding | null = null;
 

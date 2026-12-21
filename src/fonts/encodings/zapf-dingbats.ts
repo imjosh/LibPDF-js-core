@@ -4,6 +4,8 @@
  * This encoding contains decorative symbols, checkmarks, arrows, etc.
  */
 
+import { GLYPH_TO_UNICODE } from "#src/fonts/encodings/glyph-list";
+
 import { SimpleEncoding } from "./encoding.ts";
 
 // prettier-ignore
@@ -281,6 +283,32 @@ const ZAPF_DINGBATS_TO_UNICODE: (number | undefined)[] = [
 export class ZapfDingbatsEncoding extends SimpleEncoding {
   readonly name = "ZapfDingbatsEncoding";
   protected readonly toUnicode = ZAPF_DINGBATS_TO_UNICODE;
+
+  private _glyphNames: Map<number, string> | null = null;
+
+  private get glyphNames(): Map<number, string> {
+    if (!this._glyphNames) {
+      this._glyphNames = new Map();
+      // ZapfDingbats uses numbered names even for characters shared with Symbol.
+      for (const [name, unicode] of Object.entries(GLYPH_TO_UNICODE)) {
+        if (name !== "space" && !/^a\d+$/.test(name)) {
+          continue;
+        }
+
+        const glyphCode = this.getCode(unicode);
+
+        if (glyphCode !== undefined) {
+          this._glyphNames.set(glyphCode, name);
+        }
+      }
+    }
+
+    return this._glyphNames;
+  }
+
+  getGlyphName(code: number): string | undefined {
+    return this.glyphNames.get(code);
+  }
 
   private static _instance: ZapfDingbatsEncoding | null = null;
 
