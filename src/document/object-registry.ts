@@ -45,6 +45,7 @@ export class ObjectRegistry {
    * Create a new registry.
    *
    * @param xref - The xref table from parsing (used to determine next object number)
+   * @param isRecoveredReference - Whether the parser had to recover a reference (internal)
    */
   constructor(
     xref?: Map<number, XRefEntry>,

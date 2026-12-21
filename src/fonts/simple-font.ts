@@ -18,6 +18,8 @@
  * >>
  */
 
+import { type FontEncoding, SimpleEncoding } from "#src/fonts/encodings/encoding";
+import { glyphToUnicode } from "#src/fonts/encodings/glyph-list";
 import type { RefResolver } from "#src/helpers/types.ts";
 import { unicodeToGlyphName } from "#src/helpers/unicode";
 import { PdfDict } from "#src/objects/pdf-dict";
@@ -26,8 +28,6 @@ import { PdfNumber } from "#src/objects/pdf-number.ts";
 
 import { parseEmbeddedProgram } from "./embedded-parser";
 import { DifferencesEncoding } from "./encodings/differences";
-import { type FontEncoding, SimpleEncoding } from "./encodings/encoding";
-import { glyphToUnicode } from "./encodings/glyph-list";
 import { MacRomanEncoding } from "./encodings/mac-roman";
 import { StandardEncoding } from "./encodings/standard";
 import { SymbolEncoding } from "./encodings/symbol";
@@ -230,6 +230,7 @@ export class SimpleFont extends PdfFont {
    * Check the glyph drawn by a Standard 14 appearance against the code used
    * for layout. Keep the permissive decoder separate from this decision.
    * Undefined means that the mapping or advance is uncertain.
+   * @internal
    */
   getAppearanceCode(unicode: number, widths: AppearanceWidths): number | "missing" | undefined {
     if (this.metricsBase !== "built-in" && this.metricsBase !== "WinAnsi") {

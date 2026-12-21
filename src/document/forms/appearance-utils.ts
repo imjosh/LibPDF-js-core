@@ -317,7 +317,7 @@ export function extractAppearanceStyle(stream: PdfStream): ExtractedAppearanceSt
 export function chooseAppearanceFont(
   text: string,
   candidates: Iterable<FormFont | null | undefined>,
-  preferred?: ReadonlySet<FormFont>,
+  preferred: ReadonlySet<FormFont>,
 ): FormFont {
   let replacing = false;
 
@@ -333,10 +333,7 @@ export function chooseAppearanceFont(
 
       const codes = candidate.getAppearanceCodes(text);
 
-      if (
-        (candidate.isZapfDingbats && preferred && !preferred.has(candidate)) ||
-        codes === "missing"
-      ) {
+      if ((candidate.isZapfDingbats && !preferred.has(candidate)) || codes === "missing") {
         replacing = true;
         continue;
       }
@@ -755,7 +752,7 @@ export function encodeTextForFont(text: string, font: FormFont): PdfString {
     return PdfString.fromString(text);
   }
 
-  // A literal carriage return is read back as a line feed (§7.3.4.2).
+  // A literal carriage return is read back as a line feed (ISO 32000-2 §7.3.4.2, Table 3).
   return bytes.includes(13) ? PdfString.fromBytes(bytes) : new PdfString(bytes);
 }
 

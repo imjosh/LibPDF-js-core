@@ -6,6 +6,11 @@ import type { PdfObject } from "#src/objects/pdf-object";
 import { PdfRef } from "#src/objects/pdf-ref";
 import { PdfStream } from "#src/objects/pdf-stream";
 import { PdfString } from "#src/objects/pdf-string";
+import {
+  type IndirectObject,
+  IndirectObjectParser,
+  type LengthResolver,
+} from "#src/parser/indirect-object-parser";
 import { type CredentialInput, normalizeCredential } from "#src/security/credentials";
 import {
   type EncryptionDict,
@@ -18,11 +23,6 @@ import { StandardSecurityHandler, tryEmptyPassword } from "#src/security/standar
 
 import { BruteForceParser } from "./brute-force-parser";
 import { RecoverableParseError, StructureError, UnrecoverableParseError } from "./errors";
-import {
-  type IndirectObject,
-  IndirectObjectParser,
-  type LengthResolver,
-} from "./indirect-object-parser";
 import { ObjectStreamParser } from "./object-stream-parser";
 import { type XRefEntry, XRefParser } from "./xref-parser";
 
@@ -98,7 +98,10 @@ export interface ParsedDocument {
   /** Get an object by reference (with caching and decryption) */
   getObject(ref: PdfRef): PdfObject | null;
 
-  /** Whether resolution relied on a rebuilt xref or a mismatched entry. */
+  /**
+   * Whether resolution relied on a rebuilt xref or a mismatched entry.
+   * @internal
+   */
   readonly isRecoveredReference: (ref: PdfRef) => boolean;
 
   /** Get the document catalog */
