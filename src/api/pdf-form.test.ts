@@ -1,4 +1,4 @@
-import type { FormField, TerminalField } from "#src/document/forms/fields";
+import type { CheckboxField, FormField, TerminalField } from "#src/document/forms/fields";
 import { hexToBytes } from "#src/helpers/buffer";
 import { grayscale } from "#src/helpers/colors";
 import { parseRect } from "#src/helpers/rect";
@@ -8,6 +8,7 @@ import { PdfDict } from "#src/objects/pdf-dict";
 import { PdfName } from "#src/objects/pdf-name";
 import { PdfNumber } from "#src/objects/pdf-number";
 import { PdfRef } from "#src/objects/pdf-ref";
+import { PdfStream } from "#src/objects/pdf-stream";
 import { loadFixture } from "#src/test-utils";
 import { serializeObject } from "#src/writer/serializer";
 import { describe, expect, it } from "vitest";
@@ -39,6 +40,36 @@ function getDrawnFont(pdf: PDF, field: TerminalField): { tf: string; baseFont: s
     tf: match![0],
     baseFont: fontDict?.getName("BaseFont")?.value ?? "",
   };
+}
+
+const firstBox = { x: 72, y: 640, width: 12, height: 12 };
+const secondBox = { ...firstBox, y: 610 };
+
+function expectCheckbox(
+  field: CheckboxField,
+  onValue: string,
+  value: string | undefined,
+  defaultValue: string | undefined,
+  copies: number,
+) {
+  expect(field.getOnValue()).toBe(onValue);
+  expect(field.getOnValues()).toEqual(copies ? [onValue] : []);
+  expect(field.getValue()).toBe(value ?? "Off");
+  expect(field.isChecked()).toBe(value === onValue);
+  expect(field.acroField().getName("V")?.value).toBe(value);
+  expect(field.acroField().getName("DV")?.value).toBe(defaultValue);
+  expect(field.getWidgets()).toHaveLength(copies);
+
+  for (const widget of field.getWidgets()) {
+    expect(widget.dict.getRef("Parent")).toEqual(field.getRef());
+    expect(widget.appearanceState).toBe(value ?? "Off");
+
+    const normal = widget.dict.getDict("AP")!.getDict("N")!;
+
+    expect([...normal.keys()].map(key => key.value).sort()).toEqual([onValue, "Off"].sort());
+    expect(widget.getNormalAppearance(onValue)).toBeInstanceOf(PdfStream);
+    expect(widget.getNormalAppearance("Off")).toBeInstanceOf(PdfStream);
+  }
 }
 
 describe("PDFForm", () => {
@@ -653,7 +684,91 @@ describe("Field Creation", () => {
 
       expect(field.isChecked()).toBe(true);
       expect(field.getValue()).toBe("Agreed");
+      expect(field.getOnValue()).toBe("Agreed");
+      expect(field.acroField().getName("DV")?.value).toBe("Agreed");
     });
+
+    for (const defaultChecked of [false, true]) {
+      it.each([undefined, "On"])(
+        "keeps %s before drawing with defaultChecked=" + defaultChecked,
+        onValue => {
+          const pdf = PDF.create();
+          const page = pdf.addPage();
+          const form = pdf.getOrCreateForm();
+          const on = onValue ?? "Yes";
+          const reset = defaultChecked ? on : undefined;
+
+          for (const action of ["uncheck", "setValue"]) {
+            const field = form.createCheckbox(action, { onValue, defaultChecked });
+
+            expectCheckbox(field, on, reset ?? "Off", reset, 0);
+            expect(() => field.check()).toThrow(/Invalid value/);
+            expect(() => field.setValue(on)).toThrow(/Invalid value/);
+
+            if (action === "uncheck") {
+              field.uncheck();
+            } else {
+              field.setValue("Off");
+            }
+
+            expectCheckbox(field, on, "Off", reset, 0);
+            page.drawField(field, firstBox);
+            expectCheckbox(field, on, "Off", reset, 1);
+          }
+        },
+      );
+
+      it(
+        "reports a non-string onValue before registration with defaultChecked=" + defaultChecked,
+        () => {
+          const form = PDF.create().getOrCreateForm();
+
+          // @ts-expect-error A JavaScript caller can pass a number.
+          expect(() => form.createCheckbox("new", { onValue: 123, defaultChecked })).toThrow(
+            expect.objectContaining({
+              constructor: TypeError,
+              message: 'onValue for "new" must be a string, got number',
+            }),
+          );
+          expect(form.getField("new")).toBeUndefined();
+        },
+      );
+
+      it.each(["", "Off", "A\0B", "\ud800", "\udc00"])(
+        "rejects onValue %j before registration with defaultChecked=" + defaultChecked,
+        async onValue => {
+          const pdf = PDF.create();
+          const page = pdf.addPage();
+          const form = pdf.getOrCreateForm();
+          const { registry } = pdf.context;
+
+          form.createCheckbox("existing");
+          const next = registry.nextObjectNumber;
+          const keys = [...registry.getNewObjects().keys()];
+          const fields = form.acroForm().getDict().getArray("Fields")!.toArray();
+
+          expect(() => form.createCheckbox("existing", { onValue, defaultChecked })).toThrow(
+            /already exists/,
+          );
+          expect(() => form.createCheckbox("new", { onValue, defaultChecked })).toThrow(
+            expect.objectContaining({
+              name: "TypeError",
+              message: expect.stringContaining(`onValue for "new"`),
+            }),
+          );
+          expect(registry.nextObjectNumber).toBe(next);
+          expect([...registry.getNewObjects().keys()]).toEqual(keys);
+          expect(form.fieldCount).toBe(1);
+          expect(form.acroForm().getDict().getArray("Fields")!.toArray()).toEqual(fields);
+          expect(form.getField("new")).toBeUndefined();
+
+          const retry = form.createCheckbox("new", { onValue: "A#00B", defaultChecked });
+
+          page.drawField(retry, firstBox);
+          expect(new TextDecoder().decode(await pdf.save())).toContain("/A#2300B ");
+        },
+      );
+    }
   });
 
   describe("createRadioGroup", () => {
@@ -1096,6 +1211,298 @@ describe("drawField", () => {
       expectRefusal(pdf, 0, signed);
       expectRefusal(await PDF.load(await pdf.save()), 1, signed);
     });
+  });
+
+  describe("checkbox appearances", () => {
+    function renameOnState(field: CheckboxField, index: number, name: string) {
+      const widget = field.getWidgets()[index];
+      const normal = widget.dict.getDict("AP")!.getDict("N")!;
+      const old = widget.getOnValue()!;
+
+      normal.set(name, normal.get(old)!);
+      normal.delete(old);
+    }
+
+    it.each([false, true])("draws two copies with defaultChecked=%s", defaultChecked => {
+      const pdf = PDF.create();
+      const page = pdf.addPage();
+      const field = pdf.getOrCreateForm().createCheckbox("c", { onValue: "On", defaultChecked });
+      const reset = defaultChecked ? "On" : undefined;
+
+      page.drawField(field, firstBox);
+      expectCheckbox(field, "On", reset ?? "Off", reset, 1);
+      field.check();
+      expectCheckbox(field, "On", "On", reset, 1);
+      page.drawField(field, secondBox);
+      expectCheckbox(field, "On", "On", reset, 2);
+      field.uncheck();
+      expectCheckbox(field, "On", "Off", reset, 2);
+      field.setValue("On");
+      expectCheckbox(field, "On", "On", reset, 2);
+      field.setValue("Off");
+      expectCheckbox(field, "On", "Off", reset, 2);
+    });
+
+    for (const action of ["draw first", "check first", "setValue first"]) {
+      it.each([undefined, "Yes", "On"])("uses an edited key over %s, " + action, onValue => {
+        const pdf = PDF.create();
+        const page = pdf.addPage();
+        const field = pdf.getOrCreateForm().createCheckbox("c", onValue ? { onValue } : {});
+
+        page.drawField(field, firstBox);
+        const original = field.getWidgets()[0].getNormalAppearance(onValue ?? "Yes");
+
+        renameOnState(field, 0, "Manual");
+        expectCheckbox(field, "Manual", "Off", undefined, 1);
+
+        if (action === "draw first") {
+          page.drawField(field, secondBox);
+          expectCheckbox(field, "Manual", "Off", undefined, 2);
+          field.check();
+        } else {
+          if (action === "check first") {
+            field.check();
+          } else {
+            field.setValue("Manual");
+          }
+
+          expectCheckbox(field, "Manual", "Manual", undefined, 1);
+          page.drawField(field, secondBox);
+        }
+
+        expectCheckbox(field, "Manual", "Manual", undefined, 2);
+        field.uncheck();
+        expectCheckbox(field, "Manual", "Off", undefined, 2);
+        expect(field.getWidgets()[0].getNormalAppearance("Manual")).toBe(original);
+      });
+    }
+
+    it("selects distinct imported widget choices in widget order", async () => {
+      const pdf = PDF.create();
+      const page = pdf.addPage();
+      const field = pdf.getOrCreateForm().createCheckbox("c");
+
+      page.drawField(field, firstBox);
+      page.drawField(field, secondBox);
+      renameOnState(field, 0, "Zulu");
+      renameOnState(field, 1, "Alpha");
+
+      const loaded = await PDF.load(await pdf.save());
+      const group = loaded.getForm()!.getCheckbox("c")!;
+      const states = () => group.getWidgets().map(widget => widget.appearanceState);
+
+      expect(group.getOnValue()).toBe("Zulu");
+      expect(group.getOnValues()).toEqual(["Zulu", "Alpha"]);
+      group.check();
+      expect(group.getValue()).toBe("Zulu");
+      expect(states()).toEqual(["Zulu", "Off"]);
+      group.setValue("Alpha");
+      expect(group.getValue()).toBe("Alpha");
+      expect(states()).toEqual(["Off", "Alpha"]);
+      expect(() => group.setValue("Unknown")).toThrow(/Invalid value/);
+      expect(group.getOnValues()).toEqual(["Zulu", "Alpha"]);
+      expect(states()).toEqual(["Off", "Alpha"]);
+    });
+
+    it.each([false, true])(
+      "keeps the Yes fallback for an imported widget without appearances (merged: %s)",
+      async merged => {
+        const pdf = PDF.create();
+        const page = pdf.addPage();
+        const field = pdf
+          .getOrCreateForm()
+          .createCheckbox("c", { onValue: "On", defaultChecked: true });
+
+        page.drawField(field, firstBox);
+        const widget = field.getWidgets()[0].dict;
+
+        if (merged) {
+          const dict = field.acroField();
+          dict.delete("Kids");
+          dict.set("Type", widget.getName("Type")!);
+          dict.set("Subtype", widget.getName("Subtype")!);
+          dict.set("Rect", widget.getArray("Rect")!);
+          dict.set("AS", widget.getName("AS")!);
+          page.dict.getArray("Annots")!.set(0, field.getRef()!);
+        } else {
+          widget.delete("AP");
+        }
+
+        const loaded = await PDF.load(await pdf.save());
+        const box = loaded.getForm()!.getCheckbox("c")!;
+
+        expect(box.getValue()).toBe("On");
+        expect(box.getWidgets()).toHaveLength(1);
+        expect(box.getOnValues()).toEqual([]);
+        expect(box.getOnValue()).toBe("Yes");
+      },
+    );
+
+    describe.each(["reloadFields", "save and reopen"])("after %s", method => {
+      async function reload(pdf: PDF) {
+        if (method === "reloadFields") {
+          pdf.getForm()!.reloadFields();
+
+          return pdf;
+        }
+
+        return PDF.load(await pdf.save());
+      }
+
+      it.each(["On", "Off", "missing", "unchecked with default"])(
+        "draws an undrawn field with /V %s",
+        async start => {
+          const pdf = PDF.create();
+          pdf.addPage();
+          const defaultChecked = start === "On" || start === "unchecked with default";
+          const field = pdf
+            .getOrCreateForm()
+            .createCheckbox("c", { onValue: "On", defaultChecked });
+
+          if (start === "missing") {
+            field.acroField().delete("V");
+          }
+
+          if (start === "unchecked with default") {
+            field.uncheck();
+          }
+
+          const loaded = await reload(pdf);
+          const box = loaded.getForm()!.getCheckbox("c")!;
+          const on = start === "On" ? "On" : "Yes";
+          const value = start === "missing" ? undefined : start === "On" ? "On" : "Off";
+          const reset = defaultChecked ? "On" : undefined;
+
+          expect(box).not.toBe(field);
+          expectCheckbox(box, on, value, reset, 0);
+          loaded.getPage(0)!.drawField(box, firstBox);
+          expectCheckbox(box, on, value, reset, 1);
+
+          const reopened = await PDF.load(await loaded.save());
+
+          expectCheckbox(reopened.getForm()!.getCheckbox("c")!, on, value, reset, 1);
+        },
+      );
+
+      it.each([false, true])(
+        "keeps the saved name when unchecked before drawing (read first: %s)",
+        async readFirst => {
+          const pdf = PDF.create();
+          pdf.addPage();
+          pdf.getOrCreateForm().createCheckbox("c", { onValue: "On", defaultChecked: true });
+
+          const loaded = await reload(pdf);
+          const box = loaded.getForm()!.getCheckbox("c")!;
+
+          if (readFirst) {
+            expect(box.getOnValue()).toBe("On");
+          }
+
+          box.uncheck();
+          loaded.getPage(0)!.drawField(box, firstBox);
+          expectCheckbox(box, "On", "Off", "On", 1);
+
+          const reopened = await PDF.load(await loaded.save());
+          expectCheckbox(reopened.getForm()!.getCheckbox("c")!, "On", "Off", "On", 1);
+        },
+      );
+
+      it("uses an edited key when drawing the second copy", async () => {
+        const pdf = PDF.create();
+        const page = pdf.addPage();
+        const field = pdf.getOrCreateForm().createCheckbox("c", { onValue: "On" });
+
+        page.drawField(field, firstBox);
+        renameOnState(field, 0, "Manual");
+        const loaded = await reload(pdf);
+        const box = loaded.getForm()!.getCheckbox("c")!;
+
+        expectCheckbox(box, "Manual", "Off", undefined, 1);
+        loaded.getPage(0)!.drawField(box, secondBox);
+        expectCheckbox(box, "Manual", "Off", undefined, 2);
+        box.check();
+        expectCheckbox(box, "Manual", "Manual", undefined, 2);
+      });
+
+      for (const on of ["On", "Manual"]) {
+        it.each([false, true])(
+          "preserves both copies of " + on + " with checked=%s",
+          async checked => {
+            const pdf = PDF.create();
+            const page = pdf.addPage();
+            const defaultChecked = on === "On";
+            const reset = defaultChecked ? on : undefined;
+            const field = pdf
+              .getOrCreateForm()
+              .createCheckbox("c", { onValue: "On", defaultChecked });
+
+            page.drawField(field, firstBox);
+
+            if (on === "Manual") {
+              renameOnState(field, 0, on);
+            }
+
+            page.drawField(field, secondBox);
+
+            if (checked) {
+              field.check();
+            } else {
+              field.uncheck();
+            }
+
+            const loaded = await reload(pdf);
+            const box = loaded.getForm()!.getCheckbox("c")!;
+
+            expect(box).not.toBe(field);
+            expectCheckbox(box, on, checked ? on : "Off", reset, 2);
+            box.uncheck();
+            expectCheckbox(box, on, "Off", reset, 2);
+            box.check();
+            expectCheckbox(box, on, on, reset, 2);
+            box.uncheck();
+            expectCheckbox(box, on, "Off", reset, 2);
+          },
+        );
+      }
+    });
+
+    for (const defaultChecked of [true, false]) {
+      it.each([
+        ["A#00B", "A#2300B"],
+        ["A B/#", "A#20B#2F#23"],
+        ["Café", "Caf#C3#A9"],
+        ["\u{1f600}", "#F0#9F#98#80"],
+        ["\ufffd", "#EF#BF#BD"],
+      ])("round-trips %s with defaultChecked=" + defaultChecked, async (onValue, escaped) => {
+        const pdf = PDF.create();
+        const page = pdf.addPage();
+        const field = pdf.getOrCreateForm().createCheckbox("c", { onValue, defaultChecked });
+        const reset = defaultChecked ? onValue : undefined;
+
+        page.drawField(field, firstBox);
+        const bytes = await pdf.save();
+        const raw = new TextDecoder().decode(bytes);
+
+        expect(raw).toContain("/" + escaped + " ");
+
+        if (defaultChecked) {
+          expect(raw).toContain("/V /" + escaped);
+          expect(raw).toContain("/DV /" + escaped);
+          expect(raw).toContain("/AS /" + escaped);
+        }
+
+        const loaded = await PDF.load(bytes);
+        const box = loaded.getForm()!.getCheckbox("c")!;
+
+        expectCheckbox(box, onValue, reset ?? "Off", reset, 1);
+        box.check();
+        expectCheckbox(box, onValue, onValue, reset, 1);
+        box.uncheck();
+        expectCheckbox(box, onValue, "Off", reset, 1);
+        box.setValue(onValue);
+        expectCheckbox(box, onValue, onValue, reset, 1);
+      });
+    }
   });
 
   it("places a text field on a page", async () => {

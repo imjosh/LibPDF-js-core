@@ -183,7 +183,11 @@ export interface TextFieldOptions extends FieldOptions {
  * Options for creating a checkbox.
  */
 export interface CheckboxOptions extends FieldOptions {
-  /** Value when checked (default: "Yes") */
+  /**
+   * Checked value shared by the field and its widgets (default: "Yes").
+   * Use a nonempty name other than "Off", without NUL or unpaired surrogates.
+   * Draw the first widget before reloading an unchecked field to keep a custom name.
+   */
   onValue?: string;
   /** Checked mark. Omit for a check without a widget caption. */
   symbol?: CheckboxSymbol;
@@ -625,22 +629,38 @@ export class PDFForm {
    * @returns The created checkbox field
    * @throws {TypeError} If the symbol isn't check, cross or square
    * @throws {Error} If a field with the same name already exists
+   * @throws {TypeError} If onValue is not a string, null or undefined, or if the string
+   * is empty, equals "Off", or contains NUL or an unpaired surrogate
    *
    * @example
    * ```typescript
-   * const agreeCheckbox = form.createCheckbox("agree", {
-   *   onValue: "Yes",
-   *   symbol: "check",
-   *   defaultChecked: true,
-   * });
-   *
-   * await page.drawField(agreeCheckbox, { x: 100, y: 650, width: 18, height: 18 });
+   * const copy = form.createCheckbox("sendCopy", { onValue: "Send" });
+   * page.drawField(copy, { x: 72, y: 640, width: 12, height: 12 });
+   * copy.check(); // copy.getValue() returns "Send"
    * ```
    */
   createCheckbox(name: string, options: CheckboxOptions = {}): CheckboxField {
     this.validateUniqueName(name);
 
     const onValue = options.onValue ?? "Yes";
+
+    if (typeof onValue !== "string") {
+      throw new TypeError(`onValue for "${name}" must be a string, got ${typeof onValue}`);
+    }
+
+    if (!onValue || onValue === "Off") {
+      throw new TypeError(
+        `onValue for "${name}" must be a nonempty name other than "Off", got ${JSON.stringify(onValue)}`,
+      );
+    }
+
+    // PDF names exclude byte zero (ISO 32000-2:2020, EC3, §7.3.5, Table 4).
+    if (onValue.includes("\0") || /\p{Surrogate}/u.test(onValue)) {
+      throw new TypeError(
+        `onValue for "${name}" must not contain NUL or unpaired surrogates, got ${JSON.stringify(onValue)}`,
+      );
+    }
+
     const isChecked = options.defaultChecked ?? false;
 
     // Button field type without Radio or Pushbutton flags = checkbox
@@ -663,15 +683,14 @@ export class PDFForm {
     const fieldRef = this._ctx.registry.register(fieldDict);
     this._acroForm.addField(fieldRef);
 
-    // Create the CheckboxField instance
-    // oxlint-disable-next-line typescript/no-unsafe-type-assertion
-    const field = createFormField(
+    const field = new CheckboxField(
       fieldDict,
       fieldRef,
       this._ctx.registry,
       this._acroForm,
       name,
-    ) as CheckboxField;
+      onValue,
+    );
 
     // Add to cache
     this.allFields.push(field);

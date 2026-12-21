@@ -433,21 +433,57 @@ Create a new checkbox field.
 
 **Returns**: `CheckboxField`
 
+**Throws**:
+
+- `Error` - If the field name already exists
+- `TypeError` - If `onValue` is empty, equals `"Off"`, contains NUL or has an unpaired Unicode surrogate
+- `TypeError` - If JavaScript passes a value other than a string, `null` or `undefined` for `onValue`
+
+- `TypeError` - If the symbol is unknown
+
 Choose `"check"`, `"cross"` or `"square"` for the checked mark. Other values now throw a `TypeError` before LibPDF adds the field. Omit `symbol` or pass `undefined` for a check without a caption.
 
 ```typescript
 import { grayscale } from "@libpdf/core";
 
-const box = form.createCheckbox("copy", {
+const copy = form.createCheckbox("sendCopy", {
+  onValue: "Send",
   symbol: "cross",
   borderColor: grayscale(0),
 });
-
-page.drawField(box, { x: 10, y: 50, width: 9, height: 9 });
-page.drawText("Send me a copy", { x: 24, y: 50, size: 10 });
+page.drawField(copy, { x: 72, y: 640, width: 12, height: 12 });
+page.drawText("Send a copy", { x: 88, y: 641, size: 10 });
+copy.check();
+// copy.getValue() now returns "Send".
 ```
 
 Use a light background for contrast. LibPDF draws a cross with two black strokes, even on a dark background. On small widgets a thick border can overlap the cross. If rounding collapses the rectangle, stroke or diagonals, LibPDF leaves the mark out and keeps the background and border.
+
+Draw the same field more than once to show copies that check and uncheck together.
+Each copy uses the same name for its checked appearance. By default the field starts
+at `"Off"` with no reset value. Set `defaultChecked: true` to use `onValue` for both
+the initial value and the reset value.
+
+Before the first draw, `getOnValue()` returns the name you chose, but
+`getOnValues()` is empty. You can call `uncheck()` or `setValue("Off")`.
+Calling `check()` or setting a checked value throws until you draw a copy.
+
+If you call `form.reloadFields()` or reopen the PDF before drawing, LibPDF uses
+the checked value at load time as the name, even if you then uncheck the box.
+A field that is unchecked at load time loses its custom name
+and falls back to `"Yes"`, even if it has a reset value.
+
+If you edit the PDF appearance dictionaries, the first usable on-state name in
+widget order takes precedence for `getOnValue()`, `check()` and the next draw.
+Drawing another copy leaves existing appearances intact.
+
+<Callout type="warn">
+  Earlier versions could draw a `"Yes"` checkbox even when you supplied a custom name or an invalid
+  value. Widgets now use your custom name. Invalid input such as `onValue: 123` throws a `TypeError`
+  before LibPDF registers the field, even when it starts unchecked. Omit the option as in
+  `form.createCheckbox("consent")` to keep `"Yes"`. In JavaScript, `null` and `undefined` also use
+  this default.
+</Callout>
 
 ---
 
