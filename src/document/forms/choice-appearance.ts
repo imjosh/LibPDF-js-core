@@ -8,6 +8,11 @@
 
 import { ContentStreamBuilder } from "#src/content/content-stream";
 import {
+  type DropdownField,
+  type ListBoxField,
+  readListBoxIndices,
+} from "#src/document/forms/fields/choice-fields";
+import {
   beginMarkedContent,
   beginText,
   clip,
@@ -39,7 +44,6 @@ import {
   parseDefaultAppearance,
   resolveAppearanceFont,
 } from "./appearance-utils";
-import type { DropdownField, ListBoxField } from "./fields";
 import type { FormFont } from "./form-font";
 import type { WidgetAnnotation } from "./widget-annotation";
 
@@ -114,7 +118,6 @@ export function generateListBoxAppearance(
   field: ListBoxField,
   widget: WidgetAnnotation,
 ): { stream: PdfStream; fontNameCounter: number } {
-  const selectedValues = new Set(field.getValue());
   const options = field.getOptions();
   const { width, height } = widget;
 
@@ -157,15 +160,26 @@ export function generateListBoxAppearance(
     endPath(),
   ]);
 
-  const selectedIndices = new Set<number>();
+  const indices = field.isMultiSelect
+    ? readListBoxIndices(field, ctx.registry.resolve.bind(ctx.registry))
+    : undefined;
+  const selectedIndices = new Set(indices);
 
-  for (let i = 0; i < options.length; i++) {
-    if (selectedValues.has(options[i].value)) {
-      selectedIndices.add(i);
+  if (!indices) {
+    const selectedValues = new Set(field.getValue());
+
+    for (let i = 0; i < options.length; i++) {
+      if (selectedValues.has(options[i].value)) {
+        selectedIndices.add(i);
+      }
     }
   }
 
   for (const selectedIndex of selectedIndices) {
+    if (selectedIndex >= options.length) {
+      continue;
+    }
+
     const visibleRow = selectedIndex - topIndex;
 
     if (visibleRow < 0) {
