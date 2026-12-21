@@ -314,7 +314,7 @@ export class PDFSignature {
     // and generate a unique fallback name when none is supplied.
     const existingNames = new Set<string>();
 
-    let fieldDict: PdfDict | undefined;
+    let signatureField: SignatureField | undefined;
 
     for (const field of form.getFields()) {
       existingNames.add(field.name);
@@ -335,26 +335,28 @@ export class PDFSignature {
           );
         }
 
-        fieldDict = field.getDict(); // Use existing unsigned field
+        signatureField = field;
         break;
       }
 
       // If no name requested, optionally reuse the first empty signature field
       if (!fieldName && reuseFirstEmpty && field instanceof SignatureField && !field.isSigned()) {
-        fieldDict = field.getDict();
+        signatureField = field;
         break;
       }
     }
 
-    if (!fieldDict) {
+    if (!signatureField) {
       // PDFForm handles registry registration and /Fields.
-      fieldDict = form
-        .createSignatureField(fieldName ?? generateUniqueName(existingNames, namePrefix))
-        .getDict();
+      signatureField = form.createSignatureField(
+        fieldName ?? generateUniqueName(existingNames, namePrefix),
+      );
     }
 
     // Both new and reused fields need the flags in the revision being signed.
     form.acroForm().addSignatureFlags(SignatureFlags.SIGNATURES_EXIST | SignatureFlags.APPEND_ONLY);
+
+    const fieldDict = signatureField.getDict();
 
     // Set signature value
     fieldDict.set("V", valueRef);
@@ -375,6 +377,8 @@ export class PDFSignature {
       "Rect",
       new PdfArray([PdfNumber.of(0), PdfNumber.of(0), PdfNumber.of(0), PdfNumber.of(0)]),
     );
+
+    signatureField.resolveWidgets();
   }
 
   /**
