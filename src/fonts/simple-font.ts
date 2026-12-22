@@ -93,7 +93,7 @@ export class SimpleFont extends PdfFont {
 
   private readonly metricsBase?: ParsedEncoding["base"];
 
-  /** Whether the font declares /Widths, even if its entries could not be read */
+  /** Whether /Widths has entries, or leads to a reference that was not followed */
   private readonly hasWidths: boolean;
 
   constructor(options: {
@@ -357,7 +357,7 @@ export function parseSimpleFont(
 
   return new SimpleFont({
     metricsBase: useGlyphNames ? base : undefined,
-    hasWidths: !!widthsValue && widthsValue.type !== "null",
+    hasWidths: widths.length > 0 || widthsValue?.type === "ref",
     subtype,
     baseFontName,
     firstChar,
