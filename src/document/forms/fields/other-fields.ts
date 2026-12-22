@@ -5,7 +5,10 @@
  * PDF Reference: Section 12.7.4.2 "Button Fields"
  */
 
+import { PdfArray } from "#src/objects/pdf-array";
 import { PdfDict } from "#src/objects/pdf-dict";
+import type { PdfObject } from "#src/objects/pdf-object";
+import { PdfRef } from "#src/objects/pdf-ref";
 
 import { TerminalField } from "./base";
 
@@ -29,9 +32,46 @@ export class SignatureField extends TerminalField {
    * @internal
    */
   hasSignatureValue(): boolean {
-    const value = this.getInheritable("V");
+    const visited = new Set<PdfDict>();
+    let node: PdfObject | null | undefined = this.dict;
 
-    return value !== null && value.type !== "null";
+    while (node instanceof PdfDict && !visited.has(node)) {
+      visited.add(node);
+      const value = this.follow(node.get("V"));
+
+      // A null entry counts as absent (ISO 32000-2 §7.3.9), so keep looking.
+      if (value && value.type !== "null") {
+        return true;
+      }
+
+      node = this.follow(node.get("Parent"));
+    }
+
+    return false;
+  }
+
+  /**
+   * Whether the field dictionary holds a widget, merged or in /Kids. Unlike
+   * getWidgets(), this does not use the cached list.
+   *
+   * @internal
+   */
+  hasWidget(): boolean {
+    const kids = this.follow(this.dict.get("Kids"));
+
+    return this.dict.has("Rect") || (kids instanceof PdfArray && kids.length > 0);
+  }
+
+  /** Resolve a reference that can lead to another reference (§7.3.10). */
+  private follow(value: PdfObject | null | undefined): PdfObject | null | undefined {
+    const visited = new Set<PdfRef>();
+
+    while (value instanceof PdfRef && !visited.has(value)) {
+      visited.add(value);
+      value = this.registry.resolve(value);
+    }
+
+    return value;
   }
 
   /**
