@@ -425,6 +425,18 @@ describe("SimpleFont", () => {
       },
     );
 
+    it("keeps the fallback when /Widths is a reference to a reference", () => {
+      const dict = type1Font("Helvetica", [66, "Lslash"]);
+      const first = PdfRef.of(7, 0);
+      const second = PdfRef.of(8, 0);
+      dict.set("Widths", first);
+      dict.set("FontDescriptor", PdfDict.of({ MissingWidth: PdfNumber.of(278) }));
+
+      const font = parseSimpleFont(dict, { resolver: ref => (ref === first ? second : null) });
+
+      expect(font.getWidth(66)).toBe(278);
+    });
+
     it("keeps printable WinAnsi ASCII widths in Helvetica", () => {
       const names = glyphNames(standardEncoding);
       names.set(39, "quotesingle");
