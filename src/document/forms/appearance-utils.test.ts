@@ -673,6 +673,46 @@ describe("appearance character codes", () => {
     }
   });
 
+  it.each(["Cour New", "Cour(W)", "Cour#A1", "Coür"])(
+    "does not switch to a font whose resource name %s needs escaping",
+    name => {
+      const cour = type1Font("Courier");
+      cour.set("Encoding", PdfName.of("WinAnsiEncoding"));
+      const { field, acroForm } = formWithFonts("Helv", {
+        Helv: type1Font("Helvetica", [65, ".notdef"]),
+        [name]: cour,
+      });
+      field.getDict().set("Ff", PdfNumber.of(1 << 12));
+
+      expect(resolveAppearanceFont(acroForm, field, "A")).toMatchObject({ name: "Helv" });
+      expect(resolveAppearanceFont(acroForm, field, "a\nA")).toMatchObject({ name: "Helv" });
+    },
+  );
+
+  it.each([false, true])("does not switch to a font with an unread ascent (%s)", indirect => {
+    const cour = type1Font("Courier");
+    const { pdf, field, acroForm } = formWithFonts("Cour", { Cour: cour });
+    const desc = descriptor();
+    desc.set("FontName", PdfName.of("Courier"));
+
+    if (indirect) {
+      desc.set("Ascent", pdf.register(PdfNumber.of(629)));
+    } else {
+      desc.set("Ascent", PdfNumber.of(629));
+    }
+
+    cour.set("Encoding", PdfName.of("WinAnsiEncoding"));
+    cour.set("FirstChar", PdfNumber.of(32));
+    cour.set("LastChar", PdfNumber.of(126));
+    cour.set("Widths", new PdfArray(Array.from({ length: 95 }, () => PdfNumber.of(600))));
+    cour.set("FontDescriptor", desc);
+    field.getDict().set("Ff", PdfNumber.of(1 << 12));
+
+    expect(resolveAppearanceFont(acroForm, field, "a\nb")).toMatchObject({
+      name: indirect ? "Helv" : "Cour",
+    });
+  });
+
   it("uses independent Helvetica when the only encoding is an inherited property", async () => {
     const input = new TextDecoder().decode(formBytes({ encoding: "/constructor" }));
     const bytes = new TextEncoder().encode(input.replace("/Helv 6 0 R", "           "));

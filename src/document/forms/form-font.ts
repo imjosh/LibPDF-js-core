@@ -214,10 +214,13 @@ export class ExistingFont {
   /**
    * A font that already worked may rely on recovery. Only switch to a new
    * resource when both the reference and its text coverage are known.
+   *
+   * Appearances write the resource name without escaping it (ISO 32000-2
+   * §7.3.5) and place the first line by the ascent, so both must be usable.
    * @internal
    */
   canReplaceAppearanceFont(codes: Uint8Array | null): boolean {
-    if (this.recovered) {
+    if (this.recovered || /[^!-~]|[()<>[\]{}/%#]/.test(this.name) || this.getAscent(1) <= 0) {
       return false;
     }
 
