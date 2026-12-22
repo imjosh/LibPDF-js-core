@@ -1497,6 +1497,31 @@ describe("drawField", () => {
       expect(page.dict.has("Annots")).toBe(false);
     });
 
+    it("finds an inherited signature past a null value and a chained parent", () => {
+      const pdf = PDF.create();
+      const page = pdf.addPage();
+      const top = pdf.register(PdfDict.of({ V: PdfDict.of({ Type: PdfName.of("Sig") }) }));
+      const middle = PdfDict.of({ V: PdfNull.instance, Parent: pdf.register(top) });
+      const field = pdf.getOrCreateForm().createSignatureField("approval");
+      field.getDict().set("Parent", pdf.register(middle));
+
+      expect(() => page.drawField(field, box)).toThrow(signed);
+    });
+
+    it("places a field whose chained /Kids is empty and inherited /V is null", () => {
+      const pdf = PDF.create();
+      const page = pdf.addPage();
+      const parent = PdfDict.of({ V: pdf.register(pdf.register(PdfNull.instance)) });
+      const field = pdf.getOrCreateForm().createSignatureField("approval");
+      field.getDict().set("Parent", pdf.register(parent));
+      field.getDict().set("Kids", pdf.register(pdf.register(new PdfArray())));
+
+      page.drawField(field, box);
+
+      expect(field.getWidgets()).toHaveLength(1);
+      expect(page.dict.getArray("Annots")).toHaveLength(1);
+    });
+
     it("refuses a field whose /Kids is a reference to a reference", async () => {
       const pdf = PDF.create();
       const page = pdf.addPage();

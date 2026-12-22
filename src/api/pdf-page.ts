@@ -642,14 +642,7 @@ export class PDFPage {
         );
       }
 
-      // A field retained across reloadFields() can have a stale widget cache.
-      const dict = field.acroField();
-      const kids = dict.get("Kids", this.ctx.resolve.bind(this.ctx));
-
-      // A reference to another reference is not followed, so it may hide a widget.
-      const mayHaveWidget = kids instanceof PdfRef || (kids instanceof PdfArray && kids.length > 0);
-
-      if (dict.has("Rect") || mayHaveWidget) {
+      if (field.hasWidget()) {
         throw new Error(
           `Signature field "${field.name}" already has a widget. Use another unsigned signature field for a second box.`,
         );
