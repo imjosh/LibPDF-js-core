@@ -23,6 +23,18 @@ export class SignatureField extends TerminalField {
   }
 
   /**
+   * Whether this field or one of its ancestors holds a value. /V is inheritable
+   * (ISO 32000-2 §12.7.4.1, Table 226), while isSigned() reads only this field.
+   *
+   * @internal
+   */
+  hasSignatureValue(): boolean {
+    const value = this.getInheritable("V");
+
+    return value !== null && value.type !== "null";
+  }
+
+  /**
    * Get signature dictionary (if signed).
    */
   getSignatureDict(): PdfDict | null {

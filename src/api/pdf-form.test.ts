@@ -853,6 +853,31 @@ describe("drawField", () => {
       expectRefusal(pdf, 0, signed);
       expectRefusal(await PDF.load(await pdf.save()), 1, signed);
     });
+
+    it("recognizes a signature value inherited from the parent field", async () => {
+      const pdf = PDF.create();
+      const page = pdf.addPage();
+      const field = pdf.getOrCreateForm().createSignatureField("approval");
+      const parent = PdfDict.of({ V: PdfDict.of({ Type: PdfName.of("Sig") }) });
+      field.getDict().set("Parent", pdf.register(parent));
+
+      expect(() => page.drawField(field, box)).toThrow(signed);
+      expect(field.getWidgets()).toHaveLength(0);
+      expect(page.dict.has("Annots")).toBe(false);
+    });
+
+    it("refuses a field whose /Kids is a reference to a reference", async () => {
+      const pdf = PDF.create();
+      const page = pdf.addPage();
+      const field = pdf.getOrCreateForm().createSignatureField("approval");
+      page.drawField(field, box);
+      const kids = pdf.register(field.getDict().getArray("Kids")!);
+      field.getDict().set("Kids", pdf.register(kids));
+
+      expect(() => page.drawField(field, box)).toThrow(duplicate);
+      expect(page.dict.getArray("Annots")).toHaveLength(1);
+      expect(field.getDict().getRef("Kids")).toBeDefined();
+    });
   });
 
   it("places a text field on a page", async () => {
