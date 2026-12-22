@@ -401,6 +401,30 @@ describe("SimpleFont", () => {
       expect(font.getWidth(52)).toBe(0);
     });
 
+    it.each([
+      ["Helvetica", PdfName.of("Lslash"), 278],
+      ["ZapfDingbats", PdfName.of("a19"), 278],
+    ])(
+      "keeps the %s fallback outside an explicit range with a descriptor",
+      (name, glyph, width) => {
+        // Table 109 and Table 120 give these codes the descriptor's MissingWidth.
+        const dict = type1Font(name);
+        dict.set("Encoding", PdfDict.of({ Differences: PdfArray.of(PdfNumber.of(66), glyph) }));
+        dict.set("FirstChar", PdfNumber.of(65));
+        dict.set("LastChar", PdfNumber.of(65));
+        dict.set("Widths", PdfArray.of(PdfNumber.of(667)));
+        dict.set(
+          "FontDescriptor",
+          PdfDict.of({ Flags: PdfNumber.of(32), MissingWidth: PdfNumber.of(278) }),
+        );
+
+        const font = parseSimpleFont(dict);
+
+        expect(font.getWidth(65)).toBe(667);
+        expect(font.getWidth(66)).toBe(width);
+      },
+    );
+
     it("keeps printable WinAnsi ASCII widths in Helvetica", () => {
       const names = glyphNames(standardEncoding);
       names.set(39, "quotesingle");

@@ -194,7 +194,12 @@ export class SimpleFont extends PdfFont {
    * Get the glyph name for a character code.
    */
   private getGlyphName(code: number): string | undefined {
-    if (this.metricsBase && this.encoding instanceof DifferencesEncoding) {
+    // With explicit widths and a descriptor, a code outside the range takes
+    // MissingWidth, not a glyph metric (ISO 32000-2 §9.6.2.1, Table 109, and
+    // §9.8.1, Table 120). Keep the decoder's fallback for those codes.
+    const metricsBase = this.widths.length > 0 && this._descriptor ? undefined : this.metricsBase;
+
+    if (metricsBase && this.encoding instanceof DifferencesEncoding) {
       const name = this.encoding.getOverrideGlyphName(code);
 
       if (name !== undefined) {
@@ -202,11 +207,11 @@ export class SimpleFont extends PdfFont {
       }
     }
 
-    if (this.metricsBase === "built-in" && this.baseFontName === "ZapfDingbats") {
+    if (metricsBase === "built-in" && this.baseFontName === "ZapfDingbats") {
       return ZapfDingbatsEncoding.instance.getGlyphName(code);
     }
 
-    if (this.metricsBase === "WinAnsi" && this.baseFontName !== "ZapfDingbats") {
+    if (metricsBase === "WinAnsi" && this.baseFontName !== "ZapfDingbats") {
       return WinAnsiEncoding.instance.getGlyphName(code);
     }
 
