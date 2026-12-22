@@ -1287,10 +1287,12 @@ export class PDFForm {
   /**
    * Reload fields from the underlying AcroForm.
    *
-   * Call this if the form structure has been modified externally
-   * (e.g., fields added or removed via low-level API).
+   * Call this if the form structure or its default resource fonts have been
+   * modified externally (e.g., fields added or removed via low-level API).
    */
   reloadFields(): void {
+    this._acroForm.clearFontCache();
+
     const fields = this._acroForm.getFields();
 
     this.allFields = fields;

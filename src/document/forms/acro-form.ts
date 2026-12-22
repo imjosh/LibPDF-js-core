@@ -220,6 +220,15 @@ export class AcroForm implements AcroFormLike {
    */
   clearCache(): void {
     this.fieldsCache = null;
+    this.clearFontCache();
+  }
+
+  /**
+   * Clear the parsed default resource fonts.
+   *
+   * @internal
+   */
+  clearFontCache(): void {
     this.existingFontsCache = null;
   }
 
