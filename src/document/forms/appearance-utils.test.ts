@@ -483,6 +483,68 @@ describe("appearance character codes", () => {
     });
   });
 
+  it.each(["cmap", "Identity-V"])(
+    "does not switch to a CID font encoded with %s",
+    async encoding => {
+      const helvetica = type1Font("Helvetica", [65, ".notdef"]);
+      helvetica.getDict("Encoding")!.set("BaseEncoding", PdfName.of("WinAnsiEncoding"));
+      const { pdf, field, resources } = formWithFonts("Helv", { Helv: helvetica });
+      const font = pdf.embedFont(await loadFixture("fonts", "ttf/DejaVuSans.ttf"));
+      font.markUsedInForm();
+      resources.set("Sans", font.ref);
+      pdf.addPage().drawField(field, { x: 10, y: 10, width: 200, height: 24 });
+
+      const saved = await PDF.load(await pdf.save());
+      const form = saved.getForm()!.acroForm();
+      const sans = form.getDict().getDict("DR", ref => saved.getObject(ref))!;
+      const type0 = saved.getObject(
+        sans.getDict("Font", ref => saved.getObject(ref))!.getRef("Sans")!,
+      ) as PdfDict;
+      const text = saved.getForm()!.getTextField("text")!;
+
+      expect(resolveAppearanceFont(form, text, "Aé")).toMatchObject({ name: "Sans" });
+
+      // The two-byte codes of this CMap are UTF-16BE, so CIDs are not codes.
+      const cmap = new TextEncoder().encode(
+        "begincmap 1 begincodespacerange <0000> <FFFF> endcodespacerange " +
+          "2 begincidchar <0041> 36 <00E9> 171 endcidchar endcmap",
+      );
+      type0.set(
+        "Encoding",
+        encoding === "cmap"
+          ? saved.register(new PdfStream(PdfDict.of({ Type: PdfName.of("CMap") }), cmap))
+          : PdfName.of(encoding),
+      );
+
+      const again = await PDF.load(await saved.save());
+      const result = again.getForm()!;
+
+      expect(
+        resolveAppearanceFont(result.acroForm(), result.getTextField("text")!, "Aé"),
+      ).toMatchObject({ name: "Helv", ref: expect.anything() });
+    },
+  );
+
+  it("does not switch to a CID-keyed CFF font whose glyph lookup is by CID", async () => {
+    const pdf = await PDF.load(await loadFixture("text", "variety/cid_cff.pdf"));
+    const resolve = (ref: PdfRef) => pdf.getObject(ref);
+    const fonts = pdf.getPage(0)!.dict.getDict("Resources", resolve)!.getDict("Font", resolve)!;
+    const cff = [...fonts.keys()]
+      .map(key => fonts.getRef(key.value))
+      .find(ref => (pdf.getObject(ref!) as PdfDict).getName("Subtype")?.value === "Type0")!;
+    const helvetica = type1Font("Helvetica", [48, ".notdef"]);
+    helvetica.getDict("Encoding")!.set("BaseEncoding", PdfName.of("WinAnsiEncoding"));
+    const form = pdf.getOrCreateForm();
+    form
+      .acroForm()
+      .getDict()
+      .getDict("DR", resolve)!
+      .set("Font", PdfDict.of({ Helv: pdf.register(helvetica), C0: cff }));
+    const field = form.createTextField("text", { fontSize: 12 });
+
+    expect(resolveAppearanceFont(form.acroForm(), field, "$-0.0%")).toMatchObject({ name: "Helv" });
+  });
+
   it("uses independent Helvetica when the only encoding is an inherited property", async () => {
     const input = new TextDecoder().decode(formBytes({ encoding: "/constructor" }));
     const bytes = new TextEncoder().encode(input.replace("/Helv 6 0 R", "           "));

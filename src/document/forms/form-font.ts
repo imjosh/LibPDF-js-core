@@ -11,6 +11,7 @@
 import { type CIDFont, parseCIDFont } from "#src/fonts/cid-font";
 import { EmbeddedFont } from "#src/fonts/embedded-font";
 import { WinAnsiEncoding } from "#src/fonts/encodings/win-ansi";
+import { isCFFCIDFontProgram } from "#src/fonts/font-program/cff-cid";
 import { type AppearanceWidths, parseSimpleFont, type SimpleFont } from "#src/fonts/simple-font";
 import {
   FONT_BASIC_METRICS,
@@ -59,6 +60,7 @@ export class ExistingFont {
   private readonly simpleFont: SimpleFont | null;
   private readonly appearanceWidths: AppearanceWidths | null;
   private readonly recovered: boolean;
+  private readonly hasKnownCIDCodes: boolean;
 
   /** Underlying CIDFont if resolved from PDF (for CID fonts) */
   private readonly cidFont: CIDFont | null;
@@ -72,13 +74,18 @@ export class ExistingFont {
     simpleFont: SimpleFont | null = null,
     isCIDFont = false,
     cidFont: CIDFont | null = null,
-    appearance?: { widths?: AppearanceWidths | null; recovered: boolean },
+    appearance?: {
+      widths?: AppearanceWidths | null;
+      recovered: boolean;
+      hasKnownCIDCodes?: boolean;
+    },
   ) {
     this.name = name;
     this.ref = ref;
     this.simpleFont = simpleFont;
     this.appearanceWidths = appearance?.widths ?? null;
     this.recovered = appearance?.recovered ?? false;
+    this.hasKnownCIDCodes = appearance?.hasKnownCIDCodes ?? false;
     this.isCIDFont = isCIDFont;
     this.cidFont = cidFont;
 
@@ -214,7 +221,7 @@ export class ExistingFont {
       return false;
     }
 
-    return this.isCIDFont || codes !== null;
+    return this.isCIDFont ? this.hasKnownCIDCodes : codes !== null;
   }
 
   /**
@@ -439,6 +446,7 @@ export function parseExistingFont(
   let ref: PdfRef | null = null;
   let cidFont: CIDFont | null = null;
   let isCIDFont = false;
+  let hasKnownCIDCodes = false;
   let recovered = false;
 
   const resolver: RefResolver = ref => {
@@ -477,6 +485,13 @@ export function parseExistingFont(
         // Type0 fonts have a DescendantFonts array with exactly one CIDFont.
         try {
           cidFont = parseCIDFontFromDescendants(resolved, resolver);
+
+          // Codes are written as CIDs, which only Identity-H reads back in a
+          // horizontal field. A CID-keyed CFF program has no Unicode lookup
+          // (ISO 32000-2 §9.7.4.2, §9.7.5.2).
+          const program = cidFont?.getEmbeddedProgram();
+          hasKnownCIDCodes =
+            encoding === "Identity-H" && !!program && !isCFFCIDFontProgram(program);
         } catch {
           // Ignore parsing errors — we can still use the font
           // with approximate metrics
@@ -496,7 +511,7 @@ export function parseExistingFont(
     }
   }
 
-  return new ExistingFont(name, ref, null, isCIDFont, cidFont, { recovered });
+  return new ExistingFont(name, ref, null, isCIDFont, cidFont, { recovered, hasKnownCIDCodes });
 }
 
 function getAppearanceWidths(
