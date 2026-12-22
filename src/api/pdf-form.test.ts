@@ -371,7 +371,10 @@ describe("PDFForm", () => {
   });
 
   describe("reloadFields", () => {
-    it("rereads the default resource fonts", () => {
+    it.each([
+      ["selected by the default appearance", false],
+      ["assigned to the field", true],
+    ])("writes for the edited encoding of a font %s", (_, assigned) => {
       const pdf = PDF.create();
       const page = pdf.addPage();
       const form = pdf.getOrCreateForm();
@@ -387,6 +390,10 @@ describe("PDFForm", () => {
       const field = form.createTextField("amount", { defaultValue: "5" });
       field.getDict().set("DA", PdfString.fromString("/Cour 12 Tf 0 g"));
       page.drawField(field, { x: 10, y: 10, width: 100, height: 20 });
+
+      if (assigned) {
+        field.setFont(form.acroForm().getExistingFont("Cour")!);
+      }
 
       const shown = () => {
         field.setValue("€");

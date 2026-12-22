@@ -58,6 +58,7 @@ export class ExistingFont {
   /** Underlying SimpleFont if resolved from PDF (for non-CID fonts) */
   private readonly simpleFont: SimpleFont | null;
   private readonly winAnsiWidths: WinAnsiWidths | null;
+  private readonly isCurrent: () => boolean;
 
   /** Underlying CIDFont if resolved from PDF (for CID fonts) */
   private readonly cidFont: CIDFont | null;
@@ -72,11 +73,13 @@ export class ExistingFont {
     isCIDFont = false,
     cidFont: CIDFont | null = null,
     winAnsiWidths: WinAnsiWidths | null = null,
+    isCurrent: () => boolean = () => true,
   ) {
     this.name = name;
     this.ref = ref;
     this.simpleFont = simpleFont;
     this.winAnsiWidths = winAnsiWidths;
+    this.isCurrent = isCurrent;
     this.isCIDFont = isCIDFont;
     this.cidFont = cidFont;
 
@@ -200,7 +203,8 @@ export class ExistingFont {
     const font = this.simpleFont;
     const widths = this.winAnsiWidths;
 
-    if (!font || !widths) {
+    // A caller can keep this wrapper while the font's /Encoding is replaced.
+    if (!font || !widths || !this.isCurrent()) {
       return null;
     }
 
@@ -470,7 +474,10 @@ export function parseExistingFont(
               ? getWinAnsiWidths(simpleFont, resolved, registry)
               : null;
 
-          return new ExistingFont(name, ref, simpleFont, false, null, widths);
+          const parsedEncoding = resolved.get("Encoding");
+          const isCurrent = () => resolved.get("Encoding") === parsedEncoding;
+
+          return new ExistingFont(name, ref, simpleFont, false, null, widths, isCurrent);
         } catch {
           // Ignore parsing errors for existing fonts
         }
