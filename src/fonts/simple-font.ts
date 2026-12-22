@@ -93,6 +93,9 @@ export class SimpleFont extends PdfFont {
 
   private readonly metricsBase?: ParsedEncoding["base"];
 
+  /** Whether the font declares /Widths, even if its entries could not be read */
+  private readonly hasWidths: boolean;
+
   constructor(options: {
     subtype: SimpleFontSubtype;
     baseFontName: string;
@@ -104,6 +107,7 @@ export class SimpleFont extends PdfFont {
     descriptor?: FontDescriptor | null;
     embeddedProgram?: FontProgram | null;
     metricsBase?: ParsedEncoding["base"];
+    hasWidths?: boolean;
   }) {
     super();
     this.subtype = options.subtype;
@@ -117,6 +121,7 @@ export class SimpleFont extends PdfFont {
     this.isStandard14 = isStandard14Font(this.baseFontName);
     this.embeddedProgram = options.embeddedProgram ?? null;
     this.metricsBase = options.metricsBase;
+    this.hasWidths = options.hasWidths ?? this.widths.length > 0;
   }
 
   /**
@@ -197,7 +202,7 @@ export class SimpleFont extends PdfFont {
     // With explicit widths and a descriptor, a code outside the range takes
     // MissingWidth, not a glyph metric (ISO 32000-2 §9.6.2.1, Table 109, and
     // §9.8.1, Table 120). Keep the decoder's fallback for those codes.
-    const metricsBase = this.widths.length > 0 && this._descriptor ? undefined : this.metricsBase;
+    const metricsBase = this.hasWidths && this._descriptor ? undefined : this.metricsBase;
 
     if (metricsBase && this.encoding instanceof DifferencesEncoding) {
       const name = this.encoding.getOverrideGlyphName(code);
@@ -304,7 +309,8 @@ export function parseSimpleFont(
   const lastChar = dict.getNumber("LastChar", options.resolver)?.value ?? 255;
   // Parse widths array (can be inline or a ref)
 
-  const widthsArray = dict.getArray("Widths", options.resolver);
+  const widthsValue = dict.get("Widths", options.resolver);
+  const widthsArray = widthsValue?.type === "array" ? widthsValue : undefined;
 
   const widths: number[] = [];
 
@@ -351,6 +357,7 @@ export function parseSimpleFont(
 
   return new SimpleFont({
     metricsBase: useGlyphNames ? base : undefined,
+    hasWidths: !!widthsValue && widthsValue.type !== "null",
     subtype,
     baseFontName,
     firstChar,
