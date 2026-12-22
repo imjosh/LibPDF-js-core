@@ -25,7 +25,6 @@ import type { RefResolver } from "#src/helpers/types";
 import { unicodeToGlyphName } from "#src/helpers/unicode";
 import { ByteWriter } from "#src/io/byte-writer";
 import { PdfDict } from "#src/objects/pdf-dict";
-import { PdfNull } from "#src/objects/pdf-null";
 import type { PdfObject } from "#src/objects/pdf-object";
 import { PdfRef } from "#src/objects/pdf-ref";
 import { PdfStream } from "#src/objects/pdf-stream";
@@ -478,8 +477,14 @@ export function parseExistingFont(
               ? getWinAnsiWidths(simpleFont, resolved, registry)
               : null;
 
-          const parsed = describeSimpleFont(resolved, registry);
-          const isCurrent = () => describeSimpleFont(resolved, registry) === parsed;
+          const parsed = readSimpleFontValues(resolved, registry);
+          const isCurrent = () => {
+            const values = readSimpleFontValues(resolved, registry);
+
+            return (
+              values.length === parsed.length && values.every((value, i) => value === parsed[i])
+            );
+          };
 
           return new ExistingFont(name, ref, simpleFont, false, null, widths, isCurrent);
         } catch {
@@ -493,29 +498,48 @@ export function parseExistingFont(
 }
 
 /**
- * Write out the entries that give a simple font its codes and widths, so that
- * two calls match only while the values are the same.
+ * Read the entries that decide a simple font's codes and widths as plain
+ * values. This runs for every operand, so it leaves everything else out.
  */
-function describeSimpleFont(dict: PdfDict, registry: ObjectRegistry): string {
+function readSimpleFontValues(dict: PdfDict, registry: ObjectRegistry): unknown[] {
   const cached: RefResolver = ref => registry.getObject(ref);
-  const writer = new ByteWriter(undefined, { initialSize: 2048 });
-
-  const write = (value: PdfObject | undefined) => {
-    (value ?? PdfNull.instance).toBytes(writer);
-    writer.writeAscii("\n");
-  };
-
-  for (const key of ["BaseFont", "Encoding", "FirstChar", "LastChar", "FontDescriptor"]) {
-    write(dict.get(key, cached));
-  }
-
+  const descriptor = dict.getDict("FontDescriptor", cached);
   const widths = dict.getArray("Widths", cached);
 
+  const values = [
+    ...["Subtype", "BaseFont", "Encoding", "FirstChar", "LastChar"].map(key =>
+      toPlainValue(dict.get(key, cached)),
+    ),
+    ...["Type", "FontName", "Flags", "FontFile", "FontFile2", "FontFile3"].map(key =>
+      toPlainValue(descriptor?.get(key)),
+    ),
+  ];
+
   for (let i = 0; i < (widths?.length ?? 0); i++) {
-    write(widths?.at(i, cached));
+    values.push(toPlainValue(widths?.at(i, cached)));
   }
 
-  return bytesToHex(writer.toBytes());
+  return values;
+}
+
+function toPlainValue(value: PdfObject | undefined): unknown {
+  if (value?.type === "number") {
+    return value.value;
+  }
+
+  if (value?.type === "name") {
+    return `/${value.value}`;
+  }
+
+  // An encoding dictionary can be edited in place.
+  if (value?.type === "dict") {
+    const writer = new ByteWriter(undefined, { initialSize: 256 });
+    value.toBytes(writer);
+
+    return bytesToHex(writer.toBytes());
+  }
+
+  return value;
 }
 
 function getWinAnsiWidths(

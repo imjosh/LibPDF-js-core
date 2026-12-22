@@ -424,9 +424,10 @@ describe("PDFForm", () => {
     });
 
     it.each([
-      ["changed widths", true, [0x90, 0x80]],
-      ["an equal encoding behind a reference", false, [0x92, 0x95]],
-    ])("writes a kept font's codes for %s", (_, changeWidths, expected) => {
+      ["changed widths", "widths", [0x90, 0x80]],
+      ["another font type", "type", [0x90, 0x80]],
+      ["an equal encoding behind a reference", "encoding", [0x92, 0x95]],
+    ])("writes a kept font's codes for %s", (_, change, expected) => {
       const pdf = PDF.create();
       const page = pdf.addPage();
       const form = pdf.getOrCreateForm();
@@ -461,10 +462,12 @@ describe("PDFForm", () => {
 
       field.setValue("5");
 
-      if (changeWidths) {
+      if (change === "widths") {
         // Both codes draw a bullet, now with different widths.
         widths.set(0x95 - 32, PdfNumber.of(350));
         widths.set(0x9d - 32, PdfNumber.of(750));
+      } else if (change === "type") {
+        font.set("Subtype", PdfName.of("TrueType"));
       } else {
         font.set("Encoding", pdf.register(PdfName.of("WinAnsiEncoding")));
       }
