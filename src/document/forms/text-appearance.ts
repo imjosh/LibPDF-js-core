@@ -31,6 +31,7 @@ import type { PdfStream } from "#src/objects/pdf-stream";
 
 import {
   type AppearanceContext,
+  appendWord,
   buildFontResources,
   calculateAutoFontSize,
   encodeTextForFont,
@@ -43,6 +44,7 @@ import {
   parseDefaultAppearance,
   type ParsedDA,
   resolveAppearanceFont,
+  splitParagraphs,
 } from "./appearance-utils";
 import type { RgbColor, TextField } from "./fields";
 import type { FormFont } from "./form-font";
@@ -427,19 +429,17 @@ function wrapText(
   metrics: FontMetrics,
 ): string[] {
   const lines: string[] = [];
-  const paragraphs = text.split(/\r\n|\r|\n/);
 
-  for (const paragraph of paragraphs) {
-    if (!paragraph) {
+  for (const words of splitParagraphs(text)) {
+    if (words.length === 0) {
       lines.push("");
       continue;
     }
 
-    const words = paragraph.split(/\s+/);
     let currentLine = "";
 
     for (const word of words) {
-      const testLine = currentLine ? `${currentLine} ${word}` : word;
+      const testLine = appendWord(currentLine, word);
       const testWidth = metrics.getTextWidth(testLine, fontSize);
 
       if (testWidth <= maxWidth) {

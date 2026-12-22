@@ -17,6 +17,7 @@ Unlike unit tests (which test individual modules in isolation), these tests exer
 integration/
 ├── annotations/        # Annotation creation and rendering tests
 ├── drawing/           # Drawing API visual output tests
+├── forms/             # Default form fonts and field appearances
 ├── signatures/        # Digital signing workflow tests
 └── text/              # Text extraction and layout tests
 ```

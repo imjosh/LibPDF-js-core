@@ -30,6 +30,7 @@ import {
 } from "#src/drawing/resources/index";
 import { serializeOperators } from "#src/drawing/serialize";
 import type { EmbeddedFont, EmbedFontOptions } from "#src/fonts/embedded-font";
+import { PDF_DOC_DIFFERENCES } from "#src/fonts/encodings/pdf-doc-differences";
 import { formatPdfDate, parsePdfDate } from "#src/helpers/format";
 import { min } from "#src/helpers/math";
 import { resolvePageSize } from "#src/helpers/page-size";
@@ -2691,11 +2692,19 @@ export class PDF {
       return existing;
     }
 
-    // Create standard Helvetica font dictionary
+    // Create standard Helvetica font dictionary, encoded for PDFDocEncoding text
     const helveticaDict = PdfDict.of({
       Type: PdfName.of("Font"),
       Subtype: PdfName.of("Type1"),
       BaseFont: PdfName.of("Helvetica"),
+      Encoding: PdfDict.of({
+        Type: PdfName.of("Encoding"),
+        Differences: new PdfArray(
+          PDF_DOC_DIFFERENCES.map(item =>
+            typeof item === "number" ? PdfNumber.of(item) : PdfName.of(item),
+          ),
+        ),
+      }),
     });
 
     // Create ZapfDingbats font dictionary (for checkboxes/radios)
@@ -2705,10 +2714,11 @@ export class PDF {
       BaseFont: PdfName.of("ZapfDingbats"),
     });
 
-    // Create Font dictionary with standard fonts
+    // Appearances share these fonts, and Acrobat leaves text fields blank until
+    // they have focus when the fonts are direct objects here.
     const fontsDict = PdfDict.of({
-      Helv: helveticaDict,
-      ZaDb: zapfDingbatsDict,
+      Helv: this.ctx.registry.register(helveticaDict),
+      ZaDb: this.ctx.registry.register(zapfDingbatsDict),
     });
 
     // Create Default Resources dictionary
