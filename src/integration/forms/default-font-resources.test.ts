@@ -10,6 +10,7 @@ import { isParsedOperation } from "#src/content/parsing/types";
 import { AppearanceGenerator } from "#src/document/forms/appearance-generator";
 import type { ButtonField, FormField } from "#src/document/forms/fields";
 import { type1Font } from "#src/fonts/test-helpers";
+import { rgb } from "#src/helpers/colors";
 import { PdfArray } from "#src/objects/pdf-array";
 import { PdfDict } from "#src/objects/pdf-dict";
 import { PdfName } from "#src/objects/pdf-name";
@@ -17,7 +18,7 @@ import { PdfNumber } from "#src/objects/pdf-number";
 import { PdfRef } from "#src/objects/pdf-ref";
 import type { PdfStream } from "#src/objects/pdf-stream";
 import { PdfString } from "#src/objects/pdf-string";
-import { loadFixture } from "#src/test-utils";
+import { loadFixture, saveTestOutput } from "#src/test-utils";
 import { describe, expect, it } from "vitest";
 
 import { PDF_DOC_ENCODING, STANDARD_ENCODING } from "./latin-encodings";
@@ -578,5 +579,170 @@ describe("flattened default fonts", () => {
     await target.copyPagesFrom(loaded, [0]);
     const copy = await PDF.load(await target.save());
     expect(copy.getPage(0)!.extractText().text).toBe(text);
+  });
+});
+
+describe("default font sample", () => {
+  it("writes a labeled row for each kind of field", async () => {
+    const pdf = PDF.create();
+    const page = pdf.addPage({ size: "letter" });
+    const form = pdf.getOrCreateForm();
+    const years = "First line\n2019 – 2024";
+    const accents = "First line\né Ł €";
+    const borderColor = rgb(0.6, 0.6, 0.6);
+    let y = 770;
+
+    /** Label the next row and return the rectangle for its field. */
+    const row = (label: string, width = 200, height = 20) => {
+      y -= height + 8;
+      page.drawText(label, { x: 40, y: y + 5, size: 9 });
+
+      return { x: 220, y, width, height };
+    };
+
+    // [name, label, value, operands, options, size of the field]
+    const texts: [string, string, string, string[], TextFieldOptions?, number?, number?][] = [
+      ["empty", "Empty text field", "", [""]],
+      ["filled", "Filled text field", "Plain", ["50 6C 61 69 6E"]],
+      ["accents", "Accented letters", "é ñ ü", ["E9 20 F1 20 FC"]],
+      ["quote", "Right single quote", "O’Brien", ["4F 90 42 72 69 65 6E"]],
+      ["dash", "En dash", "2019 – 2024", ["32 30 31 39 20 85 20 32 30 32 34"]],
+      ["euro", "Euro", "€5", ["A0 35"]],
+      ["stroke", "L with stroke", "Łukasz", ["95 75 6B 61 73 7A"]],
+      ["apostrophe", "Straight apostrophe", "it's", ["69 74 27 73"]],
+      ["grave", "Grave accent", "`", ["60"]],
+      ["left", "Left", "Łukasz", ["95 75 6B 61 73 7A"], { alignment: "left" }, 100],
+      ["center", "Center", "Łukasz", ["95 75 6B 61 73 7A"], { alignment: "center" }, 100],
+      ["right", "Right", "Łukasz", ["95 75 6B 61 73 7A"], { alignment: "right" }, 100],
+      ["auto", "Automatic size", "Łukasz", ["95 75 6B 61 73 7A"], { fontSize: 0 }, 48],
+      [
+        "years",
+        "Line break, en dash",
+        years,
+        ["46 69 72 73 74 20 6C 69 6E 65", "32 30 31 39 20 85 20 32 30 32 34"],
+        { multiline: true },
+        200,
+        40,
+      ],
+      [
+        "breaks",
+        "Line break, accents",
+        accents,
+        ["46 69 72 73 74 20 6C 69 6E 65", "E9 20 95 20 A0"],
+        { multiline: true },
+        200,
+        40,
+      ],
+    ];
+
+    for (const [name, label, value, , options, width, height] of texts) {
+      const field = form.createTextField(name, {
+        ...(name === "empty" ? {} : { defaultValue: value }),
+        fontSize: 12,
+        borderColor,
+        ...options,
+      });
+
+      page.drawField(field, row(label, width, height));
+    }
+
+    const mark = form.createTextField("mark", { defaultValue: "✓", fontSize: 12, borderColor });
+    mark.getDict().set("DA", PdfString.fromString("/ZaDb 12 Tf 0 g"));
+    page.drawField(mark, row("Text field with /ZaDb"));
+
+    const dropdown = form.createDropdown("dropdown", {
+      options: ["€5", "€10"],
+      defaultValue: "€5",
+      fontSize: 12,
+      borderColor,
+    });
+    page.drawField(dropdown, row("Dropdown"));
+
+    const list = form.createListbox("list", {
+      options: ["Łukasz", "José"],
+      defaultValue: ["José"],
+      fontSize: 12,
+      borderColor,
+    });
+    page.drawField(list, row("List box", 200, 34));
+
+    const button = row("Push button", 100);
+    drawButton(pdf, page, "€5", [button.x, button.y, button.x + 100, button.y + button.height]);
+
+    page.drawField(
+      form.createCheckbox("checked", { defaultChecked: true, borderColor }),
+      row("Checked checkbox", 18, 18),
+    );
+    page.drawField(form.createCheckbox("clear", { borderColor }), row("Clear checkbox", 18, 18));
+
+    const radio = form.createRadioGroup("radio", { options: ["One", "Two"], defaultValue: "One" });
+    const first = row("Radio group", 18, 18);
+    page.drawField(radio, { ...first, option: "One" });
+    page.drawField(radio, { ...first, x: first.x + 30, option: "Two" });
+
+    expect(y).toBeGreaterThan(20);
+
+    const bytes = await pdf.save();
+    await saveTestOutput("forms/default-font-resources.pdf", bytes);
+
+    const loaded = await PDF.load(bytes);
+    const result = loaded.getForm()!;
+    const { helv, zadb } = defaultFonts(loaded);
+    const drawn = (field: FormField, state?: string) =>
+      read(loaded, field.getWidgets()[0].getNormalAppearance(state)!);
+
+    expectDefaultFonts(loaded);
+
+    for (const [name, , value, lines, options] of texts) {
+      const field = result.getTextField(name)!;
+      const text = drawn(field);
+
+      expect(field.getDict().getString("DA")?.asString()).toContain(
+        `/Helv ${options?.fontSize ?? 12} Tf`,
+      );
+      expect(field.getValue()).toBe(value);
+      expect(field.getDict().getString("DV")?.asString() ?? "").toBe(value);
+      expect(text).toMatchObject({ name: "Helv", lines });
+      expect(text.ref).toBe(helv);
+    }
+
+    const check = result.getTextField("mark")!;
+    expect(check.getDict().getString("DA")?.asString()).toBe("/ZaDb 12 Tf 0 g");
+    expect(check.getValue()).toBe("✓");
+    expect(check.getDict().getString("DV")?.asString()).toBe("✓");
+    expect(drawn(check)).toMatchObject({ name: "ZaDb", lines: ["33"] });
+    expect(drawn(check).ref).toBe(zadb);
+
+    for (const [field, value, lines] of [
+      [result.getDropdown("dropdown")!, "€5", ["A0 35"]],
+      [result.getListBox("list")!, ["José"], ["95 75 6B 61 73 7A", "4A 6F 73 E9"]],
+    ] as const) {
+      expect(field.getDict().getString("DA")?.asString()).toContain("/Helv 12 Tf");
+      expect(field.getValue()).toEqual(value);
+      expect(field.getDict().get("DV")).toEqual(field.getDict().get("V"));
+      expect(drawn(field)).toMatchObject({ name: "Helv", lines });
+      expect(drawn(field).ref).toBe(helv);
+    }
+
+    const caption = drawn(result.acroForm().getField("button")!);
+    expect(caption).toMatchObject({ name: "Helv", lines: ["A0 35"] });
+    expect(caption.ref).toBe(helv);
+
+    for (const [name, checked] of [
+      ["checked", true],
+      ["clear", false],
+    ] as const) {
+      const field = result.getCheckbox(name)!;
+
+      expect(field.isChecked()).toBe(checked);
+      expect(drawn(field, field.getWidgets()[0].getOnValue()!).lines).toEqual(["34"]);
+      expect(drawn(field, "Off").fonts).toBeUndefined();
+    }
+
+    const group = result.getRadioGroup("radio")!;
+    expect(group.getValue()).toBe("One");
+    expect(group.getWidgets()).toHaveLength(2);
+    expect(drawn(group, group.getWidgets()[0].getOnValue()!).lines).toEqual(["6C"]);
+    expect(drawn(group, "Off").fonts).toBeUndefined();
   });
 });
