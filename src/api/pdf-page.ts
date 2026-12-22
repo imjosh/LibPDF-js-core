@@ -2471,7 +2471,8 @@ export class PDFPage {
     if (!annots) {
       // An indirect array may be shared by other pages. Copy its entries before appending.
       const existing = this.dict.getArray("Annots", ref => this.ctx.resolve(ref));
-      annots = new PdfArray(existing?.toArray());
+      // A field's /Kids can be the same array, which then already lists a new widget.
+      annots = new PdfArray(existing?.toArray().filter(entry => entry !== annotRef));
       this.dict.set("Annots", annots);
     }
 
