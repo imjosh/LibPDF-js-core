@@ -423,6 +423,57 @@ describe("PDFForm", () => {
       expect(shown()).toBe(0xa0);
     });
 
+    it.each([
+      ["changed widths", true, [0x90, 0x80]],
+      ["an equal encoding behind a reference", false, [0x92, 0x95]],
+    ])("writes a kept font's codes for %s", (_, changeWidths, expected) => {
+      const pdf = PDF.create();
+      const page = pdf.addPage();
+      const form = pdf.getOrCreateForm();
+      const widths = PdfArray.of(...Array.from({ length: 224 }, () => PdfNumber.of(600)));
+      const font = PdfDict.of({
+        Type: PdfName.of("Font"),
+        Subtype: PdfName.of("Type1"),
+        BaseFont: PdfName.of("Courier"),
+        Encoding: PdfName.of("WinAnsiEncoding"),
+        FirstChar: PdfNumber.of(32),
+        LastChar: PdfNumber.of(255),
+        Widths: widths,
+      });
+      const fonts = form.acroForm().getDict().getDict("DR")!.getDict("Font")!;
+      fonts.set("Cour", pdf.register(font));
+
+      const field = form.createTextField("amount", { defaultValue: "5" });
+      field.getDict().set("DA", PdfString.fromString("/Cour 12 Tf 0 g"));
+      page.drawField(field, { x: 10, y: 10, width: 100, height: 20 });
+      field.setFont(form.acroForm().getExistingFont("Cour")!);
+
+      const shown = () => {
+        field.setValue("’•");
+        const stream = field.getWidgets()[0].getNormalAppearance()!;
+        const content = String.fromCharCode(...stream.getDecodedData());
+        const end = content.indexOf(") Tj");
+
+        return [content.charCodeAt(end - 2), content.charCodeAt(end - 1)];
+      };
+
+      expect(shown()).toEqual([0x92, 0x95]);
+
+      field.setValue("5");
+
+      if (changeWidths) {
+        // Both codes draw a bullet, now with different widths.
+        widths.set(0x95 - 32, PdfNumber.of(350));
+        widths.set(0x9d - 32, PdfNumber.of(750));
+      } else {
+        font.set("Encoding", pdf.register(PdfName.of("WinAnsiEncoding")));
+      }
+
+      form.reloadFields();
+
+      expect(shown()).toEqual(expected);
+    });
+
     it("reloads fields from AcroForm", async () => {
       const bytes = await loadFixture("forms", "sample_form.pdf");
       const pdf = await PDF.load(bytes);

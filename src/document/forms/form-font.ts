@@ -20,9 +20,13 @@ import {
   STANDARD_14_FONTS,
 } from "#src/fonts/standard-14";
 import { parseToUnicode, type ToUnicodeMap } from "#src/fonts/to-unicode";
+import { bytesToHex } from "#src/helpers/buffer";
 import type { RefResolver } from "#src/helpers/types";
 import { unicodeToGlyphName } from "#src/helpers/unicode";
+import { ByteWriter } from "#src/io/byte-writer";
 import { PdfDict } from "#src/objects/pdf-dict";
+import { PdfNull } from "#src/objects/pdf-null";
+import type { PdfObject } from "#src/objects/pdf-object";
 import { PdfRef } from "#src/objects/pdf-ref";
 import { PdfStream } from "#src/objects/pdf-stream";
 
@@ -203,7 +207,7 @@ export class ExistingFont {
     const font = this.simpleFont;
     const widths = this.winAnsiWidths;
 
-    // A caller can keep this wrapper while the font's /Encoding is replaced.
+    // A caller can keep this wrapper while the font dictionary is edited.
     if (!font || !widths || !this.isCurrent()) {
       return null;
     }
@@ -474,8 +478,8 @@ export function parseExistingFont(
               ? getWinAnsiWidths(simpleFont, resolved, registry)
               : null;
 
-          const parsedEncoding = resolved.get("Encoding");
-          const isCurrent = () => resolved.get("Encoding") === parsedEncoding;
+          const parsed = describeSimpleFont(resolved, registry);
+          const isCurrent = () => describeSimpleFont(resolved, registry) === parsed;
 
           return new ExistingFont(name, ref, simpleFont, false, null, widths, isCurrent);
         } catch {
@@ -486,6 +490,32 @@ export function parseExistingFont(
   }
 
   return new ExistingFont(name, ref, null, isCIDFont, cidFont);
+}
+
+/**
+ * Write out the entries that give a simple font its codes and widths, so that
+ * two calls match only while the values are the same.
+ */
+function describeSimpleFont(dict: PdfDict, registry: ObjectRegistry): string {
+  const cached: RefResolver = ref => registry.getObject(ref);
+  const writer = new ByteWriter(undefined, { initialSize: 2048 });
+
+  const write = (value: PdfObject | undefined) => {
+    (value ?? PdfNull.instance).toBytes(writer);
+    writer.writeAscii("\n");
+  };
+
+  for (const key of ["BaseFont", "Encoding", "FirstChar", "LastChar", "FontDescriptor"]) {
+    write(dict.get(key, cached));
+  }
+
+  const widths = dict.getArray("Widths", cached);
+
+  for (let i = 0; i < (widths?.length ?? 0); i++) {
+    write(widths?.at(i, cached));
+  }
+
+  return bytesToHex(writer.toBytes());
 }
 
 function getWinAnsiWidths(
