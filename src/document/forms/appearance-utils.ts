@@ -332,6 +332,7 @@ export function appendWord(line: string, word: string): string {
 
 /**
  * Resolve the first font candidate that can be used for the given appearance text.
+ * Returns null when the caller has to use its last resort.
  */
 export function chooseAppearanceFont(
   text: string,
@@ -381,7 +382,7 @@ export function chooseAppearanceFont(
     return candidate;
   }
 
-  // A font that lacks one glyph still draws the others. The last resort has no
+  // A font that lacks one glyph still draws the others. The caller's last resort has no
   // /Encoding, so accented letters would change with it.
   return incomplete;
 }

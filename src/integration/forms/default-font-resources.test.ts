@@ -390,7 +390,7 @@ describe("line breaks in the default Helvetica", () => {
       }
     });
 
-    // A carriage return in a literal string is read as a line feed (7.3.4.2, Table 3).
+    // A carriage return in a literal string is read as a line feed (ISO 32000-2 §7.3.4.2, Table 3).
     const reloaded = await PDF.load(await pdf.save());
     const value = reloaded.getForm()!.getTextField("text")!.getValue();
 
@@ -484,7 +484,7 @@ describe("default fonts in other fields", () => {
     expect(text.ref).toBe(defaultFonts(pdf).helv);
   });
 
-  it("draws a check mark in the shared ZapfDingbats only where the field names it", () => {
+  it("draws a check mark in ZapfDingbats and a digit in Helvetica when the field names /ZaDb", () => {
     const pdf = PDF.create();
     const field = pdf.getOrCreateForm().createTextField("text", { defaultValue: "✓" });
 

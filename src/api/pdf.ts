@@ -2714,7 +2714,8 @@ export class PDF {
       BaseFont: PdfName.of("ZapfDingbats"),
     });
 
-    // Appearances share these fonts, so both are indirect objects.
+    // Appearances share these fonts, and Acrobat leaves text fields blank until
+    // they have focus when the fonts are direct objects here.
     const fontsDict = PdfDict.of({
       Helv: this.ctx.registry.register(helveticaDict),
       ZaDb: this.ctx.registry.register(zapfDingbatsDict),

@@ -6,7 +6,7 @@
  * dictionary has no /BaseEncoding: an unembedded nonsymbolic font then starts
  * from StandardEncoding.
  *
- * PDF Reference: Section 9.6.5.1, Table 112 and Annex D.2, Table D.2
+ * ISO 32000-2 §9.6.5.1, Table 112 and Annex D.2, Table D.2
  */
 
 // prettier-ignore
