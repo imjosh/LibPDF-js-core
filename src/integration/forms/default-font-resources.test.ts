@@ -4,12 +4,17 @@
 
 import { PDF } from "#src/api/pdf";
 import type { TextFieldOptions } from "#src/api/pdf-form";
+import type { PDFPage } from "#src/api/pdf-page";
 import { ContentStreamParser } from "#src/content/parsing/content-stream-parser";
 import { isParsedOperation } from "#src/content/parsing/types";
+import { AppearanceGenerator } from "#src/document/forms/appearance-generator";
+import type { ButtonField, FormField } from "#src/document/forms/fields";
 import { type1Font } from "#src/fonts/test-helpers";
+import { PdfArray } from "#src/objects/pdf-array";
 import { PdfDict } from "#src/objects/pdf-dict";
 import { PdfName } from "#src/objects/pdf-name";
-import type { PdfRef } from "#src/objects/pdf-ref";
+import { PdfNumber } from "#src/objects/pdf-number";
+import { PdfRef } from "#src/objects/pdf-ref";
 import type { PdfStream } from "#src/objects/pdf-stream";
 import { PdfString } from "#src/objects/pdf-string";
 import { loadFixture } from "#src/test-utils";
@@ -149,6 +154,63 @@ async function atEveryStage(pdf: PDF, value: string, check: (pdf: PDF) => void):
   check(again);
 }
 
+/** A saved form with DejaVu Sans, holding the given glyphs, after the default fonts in /DR. */
+async function formWithSans(glyphs: string): Promise<PDF> {
+  const pdf = drawText({ defaultValue: "A" });
+  const font = pdf.embedFont(await loadFixture("fonts", "ttf/DejaVuSans.ttf"));
+
+  font.markUsedInForm();
+  font.encodeTextToGids(glyphs);
+  pdf.getForm()!.acroForm().getDefaultResources()!.getDict("Font")!.set("Sans", font.ref);
+
+  return PDF.load(await pdf.save());
+}
+
+/** Give a choice field options whose displayed text differs from the exported value. */
+function setOptions(field: FormField, options: [value: string, display: string][]): void {
+  const pairs = options.map(pair => PdfArray.of(...pair.map(text => PdfString.fromString(text))));
+
+  field.getDict().set("Opt", new PdfArray(pairs));
+}
+
+/** Add a push button, which has no create method, with a generated appearance. */
+function drawButton(pdf: PDF, page: PDFPage, caption: string, rect: number[]): PdfStream {
+  const acroForm = pdf.getForm()!.acroForm();
+  const ref = pdf.register(
+    PdfDict.of({
+      Type: PdfName.of("Annot"),
+      Subtype: PdfName.of("Widget"),
+      FT: PdfName.of("Btn"),
+      Ff: PdfNumber.of(65536),
+      T: PdfString.fromString("button"),
+      DA: PdfString.fromString("/Helv 12 Tf 0 g"),
+      Rect: new PdfArray(rect.map(value => PdfNumber.of(value))),
+      MK: PdfDict.of({ CA: PdfString.fromString(caption) }),
+      F: PdfNumber.of(4),
+      P: page.ref,
+    }),
+  );
+  const annotations = page.dict.getArray("Annots", ref => pdf.getObject(ref));
+
+  if (annotations) {
+    annotations.push(ref);
+  } else {
+    page.dict.set("Annots", PdfArray.of(ref));
+  }
+
+  acroForm.addField(ref);
+  acroForm.clearCache();
+
+  const field = acroForm.getField("button") as ButtonField;
+  const [widget] = field.getWidgets();
+  const generator = new AppearanceGenerator(acroForm, pdf.context.registry);
+  const stream = generator.generateButtonAppearance(field, widget);
+
+  widget.setNormalAppearance(stream);
+
+  return stream;
+}
+
 describe("default form font resources", () => {
   it("references both fonts in a new form before and after a full save", async () => {
     const pdf = PDF.create();
@@ -243,20 +305,8 @@ describe("default form font encoding", () => {
 });
 
 describe("choosing between the default Helvetica and other fonts", () => {
-  /** A saved form with DejaVu Sans after the two default fonts in /DR. */
-  async function formWithSans(): Promise<PDF> {
-    const pdf = drawText({ defaultValue: "A" });
-    const font = pdf.embedFont(await loadFixture("fonts", "ttf/DejaVuSans.ttf"));
-
-    font.markUsedInForm();
-    font.encodeTextToGids("5\u00ad");
-    pdf.getForm()!.acroForm().getDefaultResources()!.getDict("Font")!.set("Sans", font.ref);
-
-    return PDF.load(await pdf.save());
-  }
-
   it("draws a soft hyphen with a font that has one", async () => {
-    const pdf = await formWithSans();
+    const pdf = await formWithSans("5\u00ad");
     const field = pdf.getForm()!.getTextField("text")!;
 
     field.setValue("5€");
@@ -382,5 +432,151 @@ describe("line breaks in the default Helvetica", () => {
     field.setValue("a\n日本");
     expect(readText(loaded)).toMatchObject({ name: "Helv", ref: undefined });
     expect(readText(loaded).lines).toEqual(["61", "FE FF 65 E5 67 2C"]);
+  });
+});
+
+describe("default fonts in other fields", () => {
+  it("draws the displayed text of a dropdown", async () => {
+    const pdf = PDF.create();
+    const field = pdf
+      .getOrCreateForm()
+      .createDropdown("price", { options: ["price"], fontSize: 12 });
+
+    setOptions(field, [["price", "€5"]]);
+    field.getDict().set("V", PdfString.fromString("price"));
+    pdf.addPage().drawField(field, { x: 50, y: 500, width: 200, height: 24 });
+
+    for (const current of [pdf, await PDF.load(await pdf.save())]) {
+      const dropdown = current.getForm()!.getDropdown("price")!;
+      const text = read(current, dropdown.getWidgets()[0].getNormalAppearance()!);
+
+      expect(dropdown.getValue()).toBe("price");
+      expect(text).toMatchObject({ name: "Helv", lines: ["A0 35"], glyphs: ["Euro five"] });
+      expect(text.ref).toBe(defaultFonts(current).helv);
+    }
+  });
+
+  it("draws every row of a list box in the font that an unselected row needs", async () => {
+    const pdf = await formWithSans("€5Ω");
+    const field = pdf.getForm()!.createListbox("list", { options: ["a", "b"], fontSize: 12 });
+
+    setOptions(field, [
+      ["a", "€5"],
+      ["b", "Ω"],
+    ]);
+    pdf.getPage(0)!.drawField(field, { x: 50, y: 400, width: 200, height: 60 });
+    field.setValue(["a"]);
+
+    const text = read(pdf, field.getWidgets()[0].getNormalAppearance()!);
+
+    expect(field.getValue()).toEqual(["a"]);
+    expect(text).toMatchObject({ name: "Sans", lines: ["0B 7F 00 18", "03 3D"] });
+  });
+
+  it("draws the caption of a push button", () => {
+    const pdf = PDF.create();
+    pdf.getOrCreateForm();
+
+    const text = read(pdf, drawButton(pdf, pdf.addPage(), "€5", [50, 500, 150, 524]));
+
+    expect(text).toMatchObject({ name: "Helv", lines: ["A0 35"], glyphs: ["Euro five"] });
+    expect(text.ref).toBe(defaultFonts(pdf).helv);
+  });
+
+  it("draws a check mark in the shared ZapfDingbats only where the field names it", () => {
+    const pdf = PDF.create();
+    const field = pdf.getOrCreateForm().createTextField("text", { defaultValue: "✓" });
+
+    field.getDict().set("DA", PdfString.fromString("/ZaDb 12 Tf 0 g"));
+    pdf.addPage().drawField(field, { x: 50, y: 500, width: 200, height: 24 });
+
+    expect(readText(pdf)).toMatchObject({ name: "ZaDb", lines: ["33"] });
+    expect(readText(pdf).ref).toBe(defaultFonts(pdf).zadb);
+
+    field.setValue("4");
+    expect(readText(pdf)).toMatchObject({ name: "Helv", lines: ["34"], glyphs: ["four"] });
+    expect(readText(pdf).ref).toBe(defaultFonts(pdf).helv);
+  });
+
+  describe.each(["valid", "missing", "wrong generation", "malformed"])("a %s /ZaDb", state => {
+    it.each([false, true])("does not affect button marks (incremental %s)", async incremental => {
+      const input = await drawText({ defaultValue: "A" }).save();
+      const pdf = await PDF.load(input);
+      const form = pdf.getForm()!;
+      const fonts = form.acroForm().getDefaultResources()!.getDict("Font")!;
+      const { zadb } = defaultFonts(pdf);
+
+      if (state === "missing") {
+        fonts.set("ZaDb", PdfRef.of(9999));
+      } else if (state === "wrong generation") {
+        fonts.set("ZaDb", PdfRef.of(zadb!.objectNumber, 1));
+      } else if (state === "malformed") {
+        fonts.set("ZaDb", pdf.register(PdfDict.of({ Type: PdfName.of("Page") })));
+      }
+
+      const page = pdf.getPage(0)!;
+      const checkbox = form.createCheckbox("check", { defaultChecked: true });
+      const radio = form.createRadioGroup("radio", { options: ["One"], defaultValue: "One" });
+
+      page.drawField(checkbox, { x: 50, y: 400, width: 20, height: 20 });
+      page.drawField(radio, { x: 80, y: 400, width: 20, height: 20, option: "One" });
+
+      const saved = await pdf.save({ incremental });
+
+      if (incremental) {
+        expect(saved.subarray(0, input.length)).toEqual(input);
+      }
+
+      const loaded = await PDF.load(saved);
+      const result = loaded.getForm()!;
+
+      expect(result.getCheckbox("check")!.isChecked()).toBe(true);
+      expect(result.getRadioGroup("radio")!.getValue()).toBe("One");
+
+      for (const [field, code] of [
+        [result.getCheckbox("check")!, "34"],
+        [result.getRadioGroup("radio")!, "6C"],
+      ] as const) {
+        const [widget] = field.getWidgets();
+        const on = read(loaded, widget.getNormalAppearance(widget.getOnValue()!)!);
+        const off = read(loaded, widget.getNormalAppearance("Off")!);
+        const font = on.fonts!.get("ZaDb") as PdfDict;
+
+        expect(on).toMatchObject({ name: "ZaDb", lines: [code], ref: undefined });
+        expect(font.getName("BaseFont")?.value).toBe("ZapfDingbats");
+        expect(font.has("Encoding")).toBe(false);
+        expect(off).toMatchObject({ name: "", lines: [], fonts: undefined });
+      }
+    });
+  });
+});
+
+describe("flattened default fonts", () => {
+  it("keeps the font and bytes, and text extraction reads them", async () => {
+    const text = "Łukasz — €5 é";
+    const pdf = drawText({ defaultValue: text });
+    const { helv } = defaultFonts(pdf);
+
+    pdf.getForm()!.flatten();
+
+    const resolve = (ref: PdfRef) => pdf.getObject(ref);
+    const objects = pdf
+      .getPage(0)!
+      .dict.getDict("Resources", resolve)!
+      .getDict("XObject", resolve)!;
+    const [key] = objects.keys();
+    const flat = read(pdf, objects.get(key.value, resolve) as PdfStream);
+
+    expect(flat.ref).toBe(helv);
+    expect(flat.lines).toEqual(["95 75 6B 61 73 7A 20 84 20 A0 35 20 E9"]);
+
+    const loaded = await PDF.load(await pdf.save());
+    expect(loaded.getForm()).toBeNull();
+    expect(loaded.getPage(0)!.extractText().text).toBe(text);
+
+    const target = PDF.create();
+    await target.copyPagesFrom(loaded, [0]);
+    const copy = await PDF.load(await target.save());
+    expect(copy.getPage(0)!.extractText().text).toBe(text);
   });
 });

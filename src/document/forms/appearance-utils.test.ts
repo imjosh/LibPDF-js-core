@@ -638,6 +638,41 @@ describe("appearance character codes", () => {
     expect(resolveAppearanceFont(form.acroForm(), field, "$-0.0%")).toMatchObject({ name: "Helv" });
   });
 
+  it.each([
+    { name: "a missing font", options: { helvetica: "6 0 R /Bad 99 0 R" } },
+    { name: "an unusable font", options: { helvetica: "6 0 R /Bad 2 0 R" } },
+    {
+      name: "malformed entries",
+      options: { encoding: "<< /Differences 5 >> /FirstChar (a) /Widths 3" },
+    },
+  ])("ignores $name that no field uses", async ({ options }) => {
+    for (const lenient of [true, false]) {
+      const pdf = await PDF.load(formBytes(options), { lenient });
+      const field = pdf.getForm()!.getTextField("text")!;
+
+      field.setValue("b");
+      expect(resolveAppearanceFont(pdf.getForm()!.acroForm(), field, "b")).toMatchObject({
+        name: "Helv",
+        ref: PdfRef.of(6),
+      });
+    }
+  });
+
+  it("skips a preferred Courier with an inherited encoding name", async () => {
+    const field = "/DA (/ZaDb 12 Tf 0 g)";
+
+    for (const lenient of [true, false]) {
+      const pdf = await PDF.load(formBytes({ encoding: "/constructor", field }), { lenient });
+      const text = pdf.getForm()!.getTextField("text")!;
+
+      text.setValue("b");
+      expect(resolveAppearanceFont(pdf.getForm()!.acroForm(), text, "b")).toMatchObject({
+        name: "Helv",
+        ref: PdfRef.of(6),
+      });
+    }
+  });
+
   it("uses independent Helvetica when the only encoding is an inherited property", async () => {
     const input = new TextDecoder().decode(formBytes({ encoding: "/constructor" }));
     const bytes = new TextEncoder().encode(input.replace("/Helv 6 0 R", "           "));
