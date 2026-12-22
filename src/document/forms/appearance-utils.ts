@@ -83,6 +83,7 @@ export interface FontMetrics {
 export interface AppearanceFontSource {
   getFont(): FormFont | null;
   defaultAppearance?: string | null;
+  isMultiline?: boolean;
 }
 
 /**
@@ -312,13 +313,31 @@ export function extractAppearanceStyle(stream: PdfStream): ExtractedAppearanceSt
 }
 
 /**
+ * Split multiline text into paragraphs, and each paragraph into words.
+ *
+ * An empty paragraph has no words. One that is only whitespace has empty words.
+ */
+export function splitParagraphs(text: string): string[][] {
+  return text
+    .split(/\r\n|\r|\n/)
+    .map(paragraph => (paragraph === "" ? [] : paragraph.split(/\s+/)));
+}
+
+/**
+ * Add a word to a line of multiline text.
+ */
+export function appendWord(line: string, word: string): string {
+  return line ? `${line} ${word}` : word;
+}
+
+/**
  * Resolve the first font candidate that can be used for the given appearance text.
  */
 export function chooseAppearanceFont(
   text: string,
   candidates: Iterable<FormFont | null | undefined>,
   preferred: ReadonlySet<FormFont>,
-): FormFont {
+): FormFont | null {
   let replacing = false;
   let incomplete: ExistingFont | null = null;
 
@@ -364,7 +383,38 @@ export function chooseAppearanceFont(
 
   // A font that lacks one glyph still draws the others. The last resort has no
   // /Encoding, so accented letters would change with it.
-  return incomplete ?? new ExistingFont("Helv", null, null);
+  return incomplete;
+}
+
+/**
+ * Choose the first simple font known to draw every paragraph of multiline text.
+ *
+ * Layout never draws a line break, and simple fonts have no code for one.
+ */
+function chooseMultilineFont(
+  text: string,
+  candidates: FormFont[],
+  preferred: ReadonlySet<FormFont>,
+): FormFont | null {
+  const paragraphs = splitParagraphs(text).map(words => words.reduce(appendWord, ""));
+
+  for (const candidate of candidates) {
+    if (!isExistingFont(candidate) || (candidate.isZapfDingbats && !preferred.has(candidate))) {
+      continue;
+    }
+
+    const drawsAll = paragraphs.every(paragraph => {
+      const codes = candidate.getAppearanceCodes(paragraph);
+
+      return codes instanceof Uint8Array && candidate.canReplaceAppearanceFont(codes);
+    });
+
+    if (drawsAll) {
+      return candidate;
+    }
+  }
+
+  return null;
 }
 
 /**
@@ -412,7 +462,15 @@ export function resolveAppearanceFont(
     }
   }
 
-  return chooseAppearanceFont(text, candidates, preferred);
+  const font = chooseAppearanceFont(text, candidates, preferred);
+
+  if (font) {
+    return font;
+  }
+
+  const multilineFont = field.isMultiline ? chooseMultilineFont(text, candidates, preferred) : null;
+
+  return multilineFont ?? new ExistingFont("Helv", null, null);
 }
 
 /** Extract numeric value from a content token operand. */

@@ -302,3 +302,85 @@ describe("choosing between the default Helvetica and other fonts", () => {
     expect(readText(pdf)).toMatchObject({ name: "Cour", ref, lines: ["E9"] });
   });
 });
+
+describe("line breaks in the default Helvetica", () => {
+  const FIRST = "46 69 72 73 74 20 6C 69 6E 65";
+  const YEARS = "32 30 31 39 20 85 20 32 30 32 34";
+
+  it.each([
+    { text: "First line\n2019 – 2024", lines: [FIRST, YEARS], origins: [152.664, 131.28] },
+    {
+      text: "First line\né Ł €",
+      lines: [FIRST, "E9 20 95 20 A0"],
+      origins: [152.664, 171.312],
+    },
+    { text: "First line\r\n2019 – 2024", lines: [FIRST, YEARS], origins: [152.664, 131.28] },
+    { text: "First line\r2019 – 2024", lines: [FIRST, YEARS], origins: [152.664, 131.28] },
+    {
+      text: "First line\n\n2019 – 2024",
+      lines: [FIRST, "", YEARS],
+      origins: [152.664, 198, 131.28],
+    },
+    { text: "First\tline\n2019 – 2024", lines: [FIRST, YEARS], origins: [152.664, 131.28] },
+  ])("draws $text in the shared font", async ({ text, lines, origins }) => {
+    const pdf = drawText({ defaultValue: text, multiline: true, alignment: "right" }, 200, 80);
+
+    expect(pdf.getForm()!.getTextField("text")!.getValue()).toBe(text);
+
+    await atEveryStage(pdf, text, current => {
+      const result = readText(current);
+
+      expect(result).toMatchObject({ name: "Helv", lines });
+      expect(result.ref).toBe(defaultFonts(current).helv);
+      expect(result.origins).toHaveLength(origins.length);
+
+      for (const [i, x] of origins.entries()) {
+        expect(result.origins[i]).toBeCloseTo(x, 3);
+      }
+    });
+
+    // A carriage return in a literal string is read as a line feed (7.3.4.2, Table 3).
+    const reloaded = await PDF.load(await pdf.save());
+    const value = reloaded.getForm()!.getTextField("text")!.getValue();
+
+    expect(value).toBe(text.replace(/\r\n?/g, "\n"));
+  });
+
+  it("uses the shared font when the embedded font of the field rejects the break", async () => {
+    const text = "First line\n2019 – 2024";
+    const pdf = PDF.create();
+    const font = pdf.embedFont(await loadFixture("fonts", "ttf/DejaVuSans.ttf"));
+    const field = pdf
+      .getOrCreateForm()
+      .createTextField("text", { defaultValue: text, multiline: true, font, fontSize: 12 });
+
+    expect(font.canEncode(text)).toBe(false);
+    pdf.addPage().drawField(field, { x: 50, y: 500, width: 200, height: 80 });
+
+    await atEveryStage(pdf, text, current => {
+      const result = readText(current);
+
+      expect(result).toMatchObject({ name: "Helv", lines: [FIRST, YEARS] });
+      expect(result.ref).toBe(defaultFonts(current).helv);
+    });
+  });
+
+  it("keeps the last resort for a loaded Japanese font", async () => {
+    const pdf = drawText({ defaultValue: "A", multiline: true }, 200, 80);
+    const font = pdf.embedFont(await loadFixture("fonts", "ttf/NotoSansJP-Regular.ttf"));
+
+    font.markUsedInForm();
+    font.encodeTextToGids("a日本");
+    pdf.getForm()!.acroForm().getDefaultResources()!.getDict("Font")!.set("Sans", font.ref);
+
+    const loaded = await PDF.load(await pdf.save());
+    const field = loaded.getForm()!.getTextField("text")!;
+
+    field.setValue("a日本");
+    expect(readText(loaded).name).toBe("Sans");
+
+    field.setValue("a\n日本");
+    expect(readText(loaded)).toMatchObject({ name: "Helv", ref: undefined });
+    expect(readText(loaded).lines).toEqual(["61", "FE FF 65 E5 67 2C"]);
+  });
+});

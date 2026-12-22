@@ -295,13 +295,15 @@ function formBytes({
   encoding = "/WinAnsiEncoding",
   mask = 65,
   replacement = ".notdef",
+  helvetica = "6 0 R",
+  field = "",
 } = {}): Uint8Array {
   const objects = [
     "<< /Type /Catalog /Pages 2 0 R /AcroForm 4 0 R >>",
     "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
     `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [5 0 R] /Resources << /Font << ${pageFont} >> >> >>`,
-    `<< /Fields [5 0 R] /DA (/Helv 12 Tf 0 g) /DR << /Font << /Helv 6 0 R /ZaDb 7 ${requested} R >> >> >>`,
-    "<< /Type /Annot /Subtype /Widget /FT /Tx /T (text) /Rect [10 10 210 34] /P 3 0 R >>",
+    `<< /Fields [5 0 R] /DA (/Helv 12 Tf 0 g) /DR << /Font << ${helvetica && `/Helv ${helvetica}`} /ZaDb 7 ${requested} R >> >> >>`,
+    `<< /Type /Annot /Subtype /Widget /FT /Tx /T (text) /Rect [10 10 210 34] /P 3 0 R ${field} >>`,
     `<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding << /BaseEncoding /WinAnsiEncoding /Differences [${mask} /${replacement}] >> >>`,
     `<< /Type /Font /Subtype /Type1 /BaseFont /Courier /Encoding ${encoding} >>`,
   ];
@@ -331,6 +333,7 @@ async function fill(
 ): Promise<{
   name: string;
   bytes: Uint8Array;
+  lines: Uint8Array[];
   hex: boolean;
   ref: PdfRef | undefined;
   saved: Uint8Array;
@@ -351,7 +354,9 @@ async function fill(
   const parsed = new ContentStreamParser(appearance.getDecodedData()).parse();
   const ops = parsed.operations.filter(isParsedOperation);
   const tf = ops.find(op => op.operator === "Tf")!.operands[0];
-  const tj = ops.find(op => op.operator === "Tj")!.operands[0];
+  const operands = ops.filter(op => op.operator === "Tj").map(op => op.operands[0]);
+  const lines = operands.filter(operand => operand.type === "string").map(({ value }) => value);
+  const tj = operands[0];
 
   if (tf.type !== "name" || tj.type !== "string") {
     throw new Error(`Expected Tf name and Tj string, got ${tf.type} and ${tj.type}`);
@@ -361,7 +366,7 @@ async function fill(
   const fonts = appearance.getDict("Resources")!.getDict("Font")!;
   const ref = fonts.getRef(tf.value);
 
-  return { name: tf.value, bytes: tj.value, hex: tj.hex, ref, saved };
+  return { name: tf.value, bytes: tj.value, lines, hex: tj.hex, ref, saved };
 }
 
 describe.each([false, true])("saved appearance fonts (incremental %s)", incremental => {
@@ -413,6 +418,94 @@ describe.each([false, true])("saved appearance fonts (incremental %s)", incremen
 
     expect(result.name).toBe("ZaDb");
     expect(result.bytes).toEqual(Uint8Array.of(128, 53));
+  });
+
+  // Courier is the only font of the form, and the field names it.
+  const multiline = { helvetica: "", field: "/Ff 4096 /DA (/ZaDb 12 Tf 0 g)" };
+
+  it.each([0, 1])("keeps the Courier of a field across a line break (generation %s)", async gen => {
+    const input = formBytes({ ...multiline, requested: gen, active: gen });
+    const result = await fill(input, "a\nb", incremental);
+
+    expect(result.name).toBe("ZaDb");
+    expect(result.ref).toBeDefined();
+    expect(result.lines).toEqual([Uint8Array.of(97), Uint8Array.of(98)]);
+
+    const saved = await PDF.load(result.saved);
+    expect((saved.getObject(result.ref!) as PdfDict).getName("BaseFont")?.value).toBe("Courier");
+  });
+
+  it.each([
+    { requested: 1 },
+    { active: 1 },
+    { header: "8 0" },
+    { header: "7 1" },
+    { encoding: "/Unknown" },
+    { encoding: "/constructor" },
+    { encoding: "/MacExpertEncoding" },
+    { encoding: "<< /BaseEncoding /WinAnsiEncoding /Differences [98 /X] >>" },
+    { encoding: "/WinAnsiEncoding /FirstChar 97 /LastChar 97 /Widths [600]" },
+  ])("does not choose an uncertain font across a line break %j", async options => {
+    const result = await fill(formBytes({ ...multiline, ...options }), "a\nb", incremental);
+
+    expect(result).toMatchObject({ name: "Helv", ref: undefined });
+    expect(result.lines).toEqual([Uint8Array.of(97), Uint8Array.of(98)]);
+  });
+
+  it("keeps a direct Helvetica that accepts the line break", async () => {
+    const helvetica = "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>";
+    const result = await fill(formBytes({ ...multiline, helvetica }), "a\nb", incremental);
+
+    expect(result).toMatchObject({ name: "Helv", ref: undefined });
+  });
+
+  it("keeps the last resort for a line break in a single-line field", async () => {
+    const field = "/DA (/ZaDb 12 Tf 0 g)";
+    const result = await fill(formBytes({ helvetica: "", field }), "a\nb", incremental);
+
+    expect(result).toMatchObject({ name: "Helv", ref: undefined });
+  });
+
+  it("needs a space only where a line draws one", async () => {
+    const encoding = "<< /BaseEncoding /WinAnsiEncoding /Differences [32 /.notdef] >>";
+    const input = formBytes({ ...multiline, encoding });
+    const result = await fill(input, "A\nA", incremental);
+
+    expect(result.name).toBe("ZaDb");
+    expect(result.lines).toEqual([Uint8Array.of(65), Uint8Array.of(65)]);
+
+    for (const text of [" A\nA", "A\n \nA"]) {
+      expect((await fill(input, text, incremental)).name).toBe("ZaDb");
+    }
+
+    expect(await fill(input, "A A\nA", incremental)).toMatchObject({
+      name: "Helv",
+      ref: undefined,
+    });
+  });
+
+  it("writes the reassigned code of a letter on every line", async () => {
+    const encoding = "<< /Differences [65 /B /A] >>";
+    const result = await fill(formBytes({ ...multiline, encoding }), "A\nA", incremental);
+
+    expect(result.name).toBe("ZaDb");
+    expect(result.lines).toEqual([Uint8Array.of(66), Uint8Array.of(66)]);
+  });
+
+  it.each([
+    { text: "a\n日本", lines: [[97], [0xfe, 0xff, 0x65, 0xe5, 0x67, 0x2c]] },
+    {
+      text: "\ud83d\n\ude00",
+      lines: [
+        [0xfe, 0xff, 0xd8, 0x3d],
+        [0xfe, 0xff, 0xde, 0x00],
+      ],
+    },
+  ])("keeps the last resort for text without a font ($text)", async ({ text, lines }) => {
+    const result = await fill(formBytes(multiline), text, incremental);
+
+    expect(result).toMatchObject({ name: "Helv", ref: undefined });
+    expect(result.lines).toEqual(lines.map(line => Uint8Array.from(line)));
   });
 });
 
@@ -706,6 +799,19 @@ describe("appearance character codes", () => {
     }
 
     expect(resolveAppearanceFont(acroForm, field, "4A", previous)).toMatchObject({ name: "Helv" });
+  });
+
+  it.each([
+    { da: "Helv", expected: { name: "Helv", ref: null } },
+    { da: "Ding", expected: { name: "Ding", ref: expect.anything() } },
+  ])("uses a symbolic font across a line break only when named (/$da)", ({ da, expected }) => {
+    const { field, acroForm } = formWithFonts(da, {
+      Helv: type1Font("Helvetica"),
+      Ding: type1Font("ZapfDingbats"),
+    });
+    field.getDict().set("Ff", PdfNumber.of(4096));
+
+    expect(resolveAppearanceFont(acroForm, field, "✓\n✔")).toMatchObject(expected);
   });
 
   it("uses the face actually emitted for an inline resource", () => {
