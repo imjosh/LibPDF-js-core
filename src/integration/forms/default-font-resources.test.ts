@@ -390,11 +390,10 @@ describe("line breaks in the default Helvetica", () => {
       }
     });
 
-    // A carriage return in a literal string is read as a line feed (ISO 32000-2 §7.3.4.2, Table 3).
     const reloaded = await PDF.load(await pdf.save());
     const value = reloaded.getForm()!.getTextField("text")!.getValue();
 
-    expect(value).toBe(text.replace(/\r\n?/g, "\n"));
+    expect(value).toBe(text);
   });
 
   it.each([

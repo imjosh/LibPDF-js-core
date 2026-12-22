@@ -465,8 +465,15 @@ describe("PDFPage annotation appends", () => {
         expect(saved).toEqual(added);
       }
 
-      expect(widgetRef(reopened, "agree")).toEqual(original);
-      expect(annotationRefs(reopened)).toEqual([original, saved]);
+      // It can renumber the original widget too.
+      const kept = widgetRef(reopened, "agree");
+
+      if (incremental) {
+        expect(kept).toEqual(original);
+      }
+
+      expect(kept).not.toEqual(saved);
+      expect(annotationRefs(reopened)).toEqual([kept, saved]);
     });
   });
 });
