@@ -397,8 +397,11 @@ describe("line breaks in the default Helvetica", () => {
     expect(value).toBe(text.replace(/\r\n?/g, "\n"));
   });
 
-  it("uses the shared font when the embedded font of the field rejects the break", async () => {
-    const text = "First line\n2019 – 2024";
+  it.each([
+    { text: "First line\n2019 – 2024", lines: [FIRST, YEARS] },
+    { text: "First line\né Ł €", lines: [FIRST, "E9 20 95 20 A0"] },
+  ])("uses the shared font when the embedded font rejects the break in $text", async row => {
+    const { text, lines } = row;
     const pdf = PDF.create();
     const font = pdf.embedFont(await loadFixture("fonts", "ttf/DejaVuSans.ttf"));
     const field = pdf
@@ -411,9 +414,15 @@ describe("line breaks in the default Helvetica", () => {
     await atEveryStage(pdf, text, current => {
       const result = readText(current);
 
-      expect(result).toMatchObject({ name: "Helv", lines: [FIRST, YEARS] });
+      expect(result).toMatchObject({ name: "Helv", lines });
       expect(result.ref).toBe(defaultFonts(current).helv);
     });
+  });
+
+  it("keeps a space that ends a line", () => {
+    const pdf = drawText({ defaultValue: "é \nb", multiline: true }, 200, 80);
+
+    expect(readText(pdf).lines).toEqual(["E9 20", "62"]);
   });
 
   it("keeps the last resort for a loaded Japanese font", async () => {

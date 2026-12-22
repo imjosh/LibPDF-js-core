@@ -713,6 +713,17 @@ describe("appearance character codes", () => {
     });
   });
 
+  it.each(["Cour", "Times"])("searches again from the font %s that the field names", name => {
+    const cour = type1Font("Courier");
+    const times = type1Font("Times-Roman");
+    cour.set("Encoding", PdfName.of("WinAnsiEncoding"));
+    times.set("Encoding", PdfName.of("WinAnsiEncoding"));
+    const { field, acroForm } = formWithFonts(name, { Cour: cour, Times: times });
+    field.getDict().set("Ff", PdfNumber.of(1 << 12));
+
+    expect(resolveAppearanceFont(acroForm, field, "a\nb")).toMatchObject({ name });
+  });
+
   it("uses independent Helvetica when the only encoding is an inherited property", async () => {
     const input = new TextDecoder().decode(formBytes({ encoding: "/constructor" }));
     const bytes = new TextEncoder().encode(input.replace("/Helv 6 0 R", "           "));
