@@ -430,6 +430,29 @@ describe("PDFPage annotation appends", () => {
     expect(annotationRefs(reopened, 1)).toEqual([]);
   });
 
+  it.each([false, true])(
+    "lists a new widget once when /Kids and /Annots share an array (incremental: %s)",
+    async incremental => {
+      const source = PDF.create();
+      const sourcePage = source.addPage();
+      const shared = source.register(new PdfArray());
+      sourcePage.dict.set("Annots", shared);
+      source.getOrCreateForm().createTextField("name").getDict().set("Kids", shared);
+
+      const pdf = await PDF.load(await source.save({ incremental: false }));
+      const field = pdf.getForm()!.getTextField("name")!;
+      pdf.getPage(0)!.drawField(field, rect);
+      pdf.getPage(0)!.drawField(field, { ...rect, y: 550 });
+
+      const output = await pdf.save({ incremental });
+      const reopened = await PDF.load(output);
+      const widgets = reopened.getForm()!.getTextField("name")!.getWidgets();
+
+      expect(widgets).toHaveLength(2);
+      expect(annotationRefs(reopened)).toEqual(widgets.map(w => w.ref));
+    },
+  );
+
   describe.each([false, true])("indirect /Annots (incremental: %s)", incremental => {
     it.each(["Widget", "Link"])("keeps the original widget when appending a %s", async subtype => {
       const source = PDF.create();
