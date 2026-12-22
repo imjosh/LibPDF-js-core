@@ -405,7 +405,7 @@ describe.each([false, true])("saved appearance fonts (incremental %s)", incremen
     const result = await fill(formBytes(options), "A", incremental);
 
     expect(result.name).toBe("Helv");
-    expect(result.ref).toBeUndefined();
+    expect(result.ref?.objectNumber).toBe(6);
   });
 
   it.each([".notdef", "X"])("switches to Courier when /%s replaces the euro", async replacement => {
@@ -449,7 +449,38 @@ describe("appearance character codes", () => {
 
     expect(doc.recoveredViaBruteForce).toBe(true);
     expect((await fill(damaged, "B", false)).ref).toBeDefined();
-    expect((await fill(damaged, "A", false)).ref).toBeUndefined();
+    // Courier can draw the A, but only Helvetica was already in use.
+    expect((await fill(damaged, "A", false)).name).toBe("Helv");
+  });
+
+  it.each([
+    {
+      name: "a masked euro",
+      base: "WinAnsiEncoding",
+      differences: [128, ".notdef"],
+      text: "Café €",
+    },
+    { name: "a masked letter", base: "WinAnsiEncoding", differences: [65, ".notdef"], text: "Aé" },
+    { name: "one assigned accent", base: undefined, differences: [233, "eacute"], text: "éü" },
+    {
+      name: "an unused bullet code",
+      base: "WinAnsiEncoding",
+      differences: [157, ".notdef"],
+      text: "• é",
+    },
+  ])("keeps the preferred font without a replacement for $name", ({ base, differences, text }) => {
+    const times = type1Font("Times-Bold", differences);
+
+    if (base) {
+      times.getDict("Encoding")!.set("BaseEncoding", PdfName.of(base));
+    }
+
+    const { field, acroForm } = formWithFonts("F1", { F1: times });
+
+    expect(resolveAppearanceFont(acroForm, field, text)).toMatchObject({
+      name: "F1",
+      ref: expect.anything(),
+    });
   });
 
   it("uses independent Helvetica when the only encoding is an inherited property", async () => {

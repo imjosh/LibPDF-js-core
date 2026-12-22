@@ -320,6 +320,7 @@ export function chooseAppearanceFont(
   preferred: ReadonlySet<FormFont>,
 ): FormFont {
   let replacing = false;
+  let incomplete: ExistingFont | null = null;
 
   for (const candidate of candidates) {
     if (!candidate) {
@@ -335,6 +336,11 @@ export function chooseAppearanceFont(
 
       if ((candidate.isZapfDingbats && !preferred.has(candidate)) || codes === "missing") {
         replacing = true;
+
+        if (!candidate.isZapfDingbats) {
+          incomplete ??= candidate;
+        }
+
         continue;
       }
 
@@ -356,7 +362,9 @@ export function chooseAppearanceFont(
     return candidate;
   }
 
-  return new ExistingFont("Helv", null, null);
+  // A font that lacks one glyph still draws the others. The last resort has no
+  // /Encoding, so accented letters would change with it.
+  return incomplete ?? new ExistingFont("Helv", null, null);
 }
 
 /**
