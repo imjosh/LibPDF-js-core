@@ -59,6 +59,7 @@ export class ExistingFont {
   /** Underlying SimpleFont if resolved from PDF (for non-CID fonts) */
   private readonly simpleFont: SimpleFont | null;
   private readonly appearanceWidths: AppearanceWidths | null;
+  private readonly isCurrent: () => boolean;
   private readonly recovered: boolean;
   private readonly hasKnownCIDCodes: boolean;
 
@@ -78,12 +79,14 @@ export class ExistingFont {
       widths?: AppearanceWidths | null;
       recovered: boolean;
       hasKnownCIDCodes?: boolean;
+      isCurrent?: () => boolean;
     },
   ) {
     this.name = name;
     this.ref = ref;
     this.simpleFont = simpleFont;
     this.appearanceWidths = appearance?.widths ?? null;
+    this.isCurrent = appearance?.isCurrent ?? (() => true);
     this.recovered = appearance?.recovered ?? false;
     this.hasKnownCIDCodes = appearance?.hasKnownCIDCodes ?? false;
     this.isCIDFont = isCIDFont;
@@ -238,7 +241,8 @@ export class ExistingFont {
       return "missing";
     }
 
-    if (!this.simpleFont || !this.appearanceWidths) {
+    // A caller can keep this wrapper while the font's /Encoding is replaced.
+    if (!this.simpleFont || !this.appearanceWidths || !this.isCurrent()) {
       return null;
     }
 
@@ -506,7 +510,14 @@ export function parseExistingFont(
           const widths =
             resolved.type === "dict" ? getAppearanceWidths(simpleFont, resolved, registry) : null;
 
-          return new ExistingFont(name, ref, simpleFont, false, null, { widths, recovered });
+          const parsedEncoding = resolved.get("Encoding");
+          const isCurrent = () => resolved.get("Encoding") === parsedEncoding;
+
+          return new ExistingFont(name, ref, simpleFont, false, null, {
+            widths,
+            recovered,
+            isCurrent,
+          });
         } catch {
           // Ignore parsing errors for existing fonts
         }
