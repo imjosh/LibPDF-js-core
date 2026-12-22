@@ -639,6 +639,51 @@ describe("PDFForm", () => {
   });
 
   describe("reloadFields", () => {
+    it("rereads the default resource fonts", () => {
+      const pdf = PDF.create();
+      const page = pdf.addPage();
+      const form = pdf.getOrCreateForm();
+      const font = PdfDict.of({
+        Type: PdfName.of("Font"),
+        Subtype: PdfName.of("Type1"),
+        BaseFont: PdfName.of("Courier"),
+        Encoding: PdfName.of("WinAnsiEncoding"),
+      });
+      const fonts = form.acroForm().getDict().getDict("DR")!.getDict("Font")!;
+      fonts.set("Cour", pdf.register(font));
+
+      const field = form.createTextField("amount", { defaultValue: "5" });
+      field.getDict().set("DA", PdfString.fromString("/Cour 12 Tf 0 g"));
+      page.drawField(field, { x: 10, y: 10, width: 100, height: 20 });
+
+      const shown = () => {
+        field.setValue("€");
+        const stream = field.getWidgets()[0].getNormalAppearance()!;
+        const content = String.fromCharCode(...stream.getDecodedData());
+
+        return content.charCodeAt(content.indexOf(") Tj") - 1);
+      };
+
+      expect(shown()).toBe(0x80);
+
+      field.setValue("5");
+      font.set(
+        "Encoding",
+        PdfDict.of({
+          BaseEncoding: PdfName.of("WinAnsiEncoding"),
+          Differences: PdfArray.of(
+            PdfNumber.of(128),
+            PdfName.of("A"),
+            PdfNumber.of(160),
+            PdfName.of("Euro"),
+          ),
+        }),
+      );
+      form.reloadFields();
+
+      expect(shown()).toBe(0xa0);
+    });
+
     it("reloads fields from AcroForm", async () => {
       const bytes = await loadFixture("forms", "sample_form.pdf");
       const pdf = await PDF.load(bytes);
